@@ -1,7 +1,9 @@
-﻿using Avalonia.Controls.Metadata;
+﻿using Avalonia.Animation;
+using Avalonia.Controls.Metadata;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
+using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 
 namespace Avalonia.Controls
@@ -9,11 +11,15 @@ namespace Avalonia.Controls
     /// <summary>
     /// A Toggle Switch control.
     /// </summary>
+    [TemplatePart("PART_MovingKnobs",         typeof(Panel), IsRequired = true)]
+    [TemplatePart("PART_OffContentPresenter", typeof(ContentPresenter))]
+    [TemplatePart("PART_OnContentPresenter",  typeof(ContentPresenter))]
+    [TemplatePart("PART_SwitchKnob",          typeof(Panel))]
     [PseudoClasses(":dragging")]
     public class ToggleSwitch : ToggleButton
     {
-        private Panel _knobsPanel;
-        private Panel _switchKnob;
+        private Panel? _knobsPanel;
+        private Panel? _switchKnob;
         private bool _knobsPanelPressed = false;
         private Point _switchStartPoint = new Point();
         private double _initLeft = -1;
@@ -25,7 +31,8 @@ namespace Avalonia.Controls
             OnContentProperty.Changed.AddClassHandler<ToggleSwitch>((x, e) => x.OnContentChanged(e));
             IsCheckedProperty.Changed.AddClassHandler<ToggleSwitch>((x, e) =>
             {
-                if ((e.NewValue != null) && (e.NewValue is bool val))
+                // Not e.NewValue: an IsCheckedChanged handler may have changed IsChecked again (#22570).
+                if (x.IsChecked is bool val)
                 {
                     x.UpdateKnobPos(val);
                 }
@@ -38,57 +45,67 @@ namespace Avalonia.Controls
                     x.UpdateKnobPos(x.IsChecked.Value);
                 }
             });
+            KnobTransitionsProperty.Changed.AddClassHandler<ToggleSwitch>((x, e) =>
+            {
+                x.UpdateKnobTransitions();
+            });
         }
 
         /// <summary>
         /// Defines the <see cref="OffContent"/> property.
         /// </summary>
-        public static readonly StyledProperty<object> OffContentProperty =
-         AvaloniaProperty.Register<ToggleSwitch, object>(nameof(OffContent), defaultValue: "Off");
+        public static readonly StyledProperty<object?> OffContentProperty =
+         AvaloniaProperty.Register<ToggleSwitch, object?>(nameof(OffContent), defaultValue: "Off");
 
         /// <summary>
         /// Defines the <see cref="OffContentTemplate"/> property.
         /// </summary>
-        public static readonly StyledProperty<IDataTemplate> OffContentTemplateProperty =
-            AvaloniaProperty.Register<ToggleSwitch, IDataTemplate>(nameof(OffContentTemplate));
+        public static readonly StyledProperty<IDataTemplate?> OffContentTemplateProperty =
+            AvaloniaProperty.Register<ToggleSwitch, IDataTemplate?>(nameof(OffContentTemplate));
 
         /// <summary>
         /// Defines the <see cref="OnContent"/> property.
         /// </summary>
-        public static readonly StyledProperty<object> OnContentProperty =
-            AvaloniaProperty.Register<ToggleSwitch, object>(nameof(OnContent), defaultValue: "On");
+        public static readonly StyledProperty<object?> OnContentProperty =
+            AvaloniaProperty.Register<ToggleSwitch, object?>(nameof(OnContent), defaultValue: "On");
 
         /// <summary>
         /// Defines the <see cref="OnContentTemplate"/> property.
         /// </summary>
-        public static readonly StyledProperty<IDataTemplate> OnContentTemplateProperty =
-            AvaloniaProperty.Register<ToggleSwitch, IDataTemplate>(nameof(OnContentTemplate));
+        public static readonly StyledProperty<IDataTemplate?> OnContentTemplateProperty =
+            AvaloniaProperty.Register<ToggleSwitch, IDataTemplate?>(nameof(OnContentTemplate));
+
+        /// <summary>
+        /// Defines the <see cref="KnobTransitions"/> property.
+        /// </summary>
+        public static readonly StyledProperty<Transitions> KnobTransitionsProperty = 
+            AvaloniaProperty.Register<ToggleSwitch, Transitions>(nameof(KnobTransitions));
 
         /// <summary>
         /// Gets or Sets the Content that is displayed when in the On State.
         /// </summary>
-        public object OnContent
+        public object? OnContent
         {
-            get { return GetValue(OnContentProperty); }
-            set { SetValue(OnContentProperty, value); }
+            get => GetValue(OnContentProperty);
+            set => SetValue(OnContentProperty, value);
         }
 
         /// <summary>
         /// Gets or Sets the Content that is displayed when in the Off State.
         /// </summary>
-        public object OffContent
+        public object? OffContent
         {
-            get { return GetValue(OffContentProperty); }
-            set { SetValue(OffContentProperty, value); }
+            get => GetValue(OffContentProperty);
+            set => SetValue(OffContentProperty, value);
         }
 
-        public IContentPresenter OffContentPresenter
+        public ContentPresenter? OffContentPresenter
         {
             get;
             private set;
         }
 
-        public IContentPresenter OnContentPresenter
+        public ContentPresenter? OnContentPresenter
         {
             get;
             private set;
@@ -97,20 +114,31 @@ namespace Avalonia.Controls
         /// <summary>
         /// Gets or Sets the <see cref="IDataTemplate"/> used to display the <see cref="OffContent"/>.
         /// </summary>
-        public IDataTemplate OffContentTemplate
+        public IDataTemplate? OffContentTemplate
         {
-            get { return GetValue(OffContentTemplateProperty); }
-            set { SetValue(OffContentTemplateProperty, value); }
+            get => GetValue(OffContentTemplateProperty);
+            set => SetValue(OffContentTemplateProperty, value);
         }
 
         /// <summary>
         /// Gets or Sets the <see cref="IDataTemplate"/> used to display the <see cref="OnContent"/>.
         /// </summary>
-        public IDataTemplate OnContentTemplate
+        public IDataTemplate? OnContentTemplate
         {
-            get { return GetValue(OnContentTemplateProperty); }
-            set { SetValue(OnContentTemplateProperty, value); }
+            get => GetValue(OnContentTemplateProperty);
+            set => SetValue(OnContentTemplateProperty, value);
         }
+
+        /// <summary>
+        /// Gets or Sets the <see cref="Transitions"/> of switching knob. 
+        /// </summary>
+        public Transitions KnobTransitions
+        {
+            get => GetValue(KnobTransitionsProperty);
+            set => SetValue(KnobTransitionsProperty, value);
+        }
+
+
 
         private void OffContentChanged(AvaloniaPropertyChangedEventArgs e)
         {
@@ -138,11 +166,11 @@ namespace Avalonia.Controls
             }
         }
 
-        protected override bool RegisterContentPresenter(IContentPresenter presenter)
+        protected override bool RegisterContentPresenter(ContentPresenter presenter)
         {
             var result = base.RegisterContentPresenter(presenter);
 
-            if (presenter.Name == "Part_OnContentPresenter")
+            if (presenter.Name == "PART_OnContentPresenter")
             {
                 OnContentPresenter = presenter;
                 result = true;
@@ -161,8 +189,8 @@ namespace Avalonia.Controls
         {
             base.OnApplyTemplate(e);
 
-            _switchKnob = e.NameScope.Find<Panel>("SwitchKnob");
-            _knobsPanel = e.NameScope.Find<Panel>("MovingKnobs");
+            _switchKnob = e.NameScope.Find<Panel>("PART_SwitchKnob");
+            _knobsPanel = e.NameScope.Get<Panel>("PART_MovingKnobs");
             
             _knobsPanel.PointerPressed += KnobsPanel_PointerPressed;
             _knobsPanel.PointerReleased += KnobsPanel_PointerReleased;
@@ -173,36 +201,50 @@ namespace Avalonia.Controls
                 UpdateKnobPos(IsChecked.Value);
             }
         }
-        
-        private void KnobsPanel_PointerPressed(object sender, Input.PointerPressedEventArgs e)
+
+        /// <inheritdoc/>
+        protected override void OnLoaded(RoutedEventArgs e)
+        {
+            base.OnLoaded(e);
+            UpdateKnobTransitions();
+        }
+
+        private void UpdateKnobTransitions()
+        {
+            if (_knobsPanel != null)
+            {
+                _knobsPanel.Transitions = KnobTransitions;
+            }
+        }
+
+        private void KnobsPanel_PointerPressed(object? sender, Input.PointerPressedEventArgs e)
         {
             _switchStartPoint = e.GetPosition(_switchKnob);
-            _initLeft = Canvas.GetLeft(_knobsPanel);
+            _initLeft = Canvas.GetLeft(_knobsPanel!);
             _isDragging = false;
             _knobsPanelPressed = true;
         }
 
-        private void KnobsPanel_PointerReleased(object sender, Input.PointerReleasedEventArgs e)
+        private void KnobsPanel_PointerReleased(object? sender, Input.PointerReleasedEventArgs e)
         {
             if (_isDragging)
             {
-                bool shouldBecomeChecked = Canvas.GetLeft(_knobsPanel) >= (_switchKnob.Bounds.Width / 2);
-                _knobsPanel.ClearValue(Canvas.LeftProperty);
+                e.Handled = true;
+                
+                bool shouldBecomeChecked = Canvas.GetLeft(_knobsPanel!) >= (_switchKnob!.Bounds.Width / 2);
+                _knobsPanel!.ClearValue(Canvas.LeftProperty);
 
                 PseudoClasses.Set(":dragging", false);
-
+  
                 if (shouldBecomeChecked == IsChecked)
                 {
                     UpdateKnobPos(shouldBecomeChecked);
                 }
                 else
                 {
-                    IsChecked = shouldBecomeChecked;
+                    SetCurrentValue(IsCheckedProperty, shouldBecomeChecked);
                 }
-            }
-            else
-            {
-                base.Toggle();
+                UpdateKnobTransitions();
             }
 
             _isDragging = false;
@@ -210,7 +252,7 @@ namespace Avalonia.Controls
             _knobsPanelPressed = false;
         }
 
-        private void KnobsPanel_PointerMoved(object sender, Input.PointerEventArgs e)
+        private void KnobsPanel_PointerMoved(object? sender, Input.PointerEventArgs e)
         {
             if (_knobsPanelPressed)
             {
@@ -218,26 +260,22 @@ namespace Avalonia.Controls
 
                 if ((!_isDragging) && (System.Math.Abs(difference.X) > 3))
                 {
+                    if (_knobsPanel != null)
+                    {
+                        _knobsPanel.Transitions = null;
+                    }
                     _isDragging = true;
                     PseudoClasses.Set(":dragging", true);
                 }
 
                 if (_isDragging)
                 {
-                    Canvas.SetLeft(_knobsPanel, System.Math.Min(_switchKnob.Bounds.Width, System.Math.Max(0, (_initLeft + difference.X))));
+                    Canvas.SetLeft(_knobsPanel!, System.Math.Min(_switchKnob!.Bounds.Width, System.Math.Max(0, (_initLeft + difference.X))));
                 }
             }
         }
 
-        protected override void Toggle()
-        {
-            if ((_switchKnob != null) && (!_switchKnob.IsPointerOver))
-            {
-                base.Toggle();
-            }
-        }
-
-        protected void UpdateKnobPos(bool value)
+        private void UpdateKnobPos(bool value)
         {
             if ((_switchKnob != null) && (_knobsPanel != null))
             {

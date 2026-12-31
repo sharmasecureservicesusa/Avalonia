@@ -1,68 +1,76 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform;
-using Avalonia.Visuals.Media.Imaging;
 using SkiaSharp;
 
 namespace Avalonia.Skia
 {
     public static class SkiaSharpExtensions
     {
-        public static SKFilterQuality ToSKFilterQuality(this BitmapInterpolationMode interpolationMode)
+        public static SKSamplingOptions ToSKSamplingOptions(this BitmapInterpolationMode interpolationMode)
+            => ToSKSamplingOptions(interpolationMode, true);
+
+        internal static SKSamplingOptions ToSKSamplingOptions(this BitmapInterpolationMode interpolationMode, bool isUpscaling)
         {
-            switch (interpolationMode)
+            return interpolationMode switch
             {
-                case BitmapInterpolationMode.LowQuality:
-                    return SKFilterQuality.Low;
-                case BitmapInterpolationMode.MediumQuality:
-                    return SKFilterQuality.Medium;
-                case BitmapInterpolationMode.HighQuality:
-                    return SKFilterQuality.High;
-                case BitmapInterpolationMode.Default:
-                    return SKFilterQuality.None;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(interpolationMode), interpolationMode, null);
-            }
+                BitmapInterpolationMode.None =>
+                    new SKSamplingOptions(SKFilterMode.Nearest, SKMipmapMode.None),
+                BitmapInterpolationMode.Unspecified or BitmapInterpolationMode.LowQuality =>
+                    new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None),
+                BitmapInterpolationMode.MediumQuality =>
+                    new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear),
+                BitmapInterpolationMode.HighQuality =>
+                    isUpscaling ?
+                        new SKSamplingOptions(SKCubicResampler.Mitchell) :
+                        new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear),
+                _ => throw new ArgumentOutOfRangeException(nameof(interpolationMode), interpolationMode, null)
+            };
         }
 
         public static SKBlendMode ToSKBlendMode(this BitmapBlendingMode blendingMode)
         {
-            switch (blendingMode)
+            return blendingMode switch
             {
-                case BitmapBlendingMode.SourceOver:
-                    return SKBlendMode.SrcOver;
-                case BitmapBlendingMode.Source:
-                    return SKBlendMode.Src;
-                case BitmapBlendingMode.SourceIn:
-                    return SKBlendMode.SrcIn;
-                case BitmapBlendingMode.SourceOut:
-                    return SKBlendMode.SrcOut;
-                case BitmapBlendingMode.SourceAtop:
-                    return SKBlendMode.SrcATop;
-                case BitmapBlendingMode.Destination:
-                    return SKBlendMode.Dst;
-                case BitmapBlendingMode.DestinationIn:
-                    return SKBlendMode.DstIn;
-                case BitmapBlendingMode.DestinationOut:
-                    return SKBlendMode.DstOut;
-                case BitmapBlendingMode.DestinationOver:
-                    return SKBlendMode.DstOver;
-                case BitmapBlendingMode.DestinationAtop:
-                    return SKBlendMode.DstATop;
-                case BitmapBlendingMode.Xor:
-                    return SKBlendMode.Xor;
-                case BitmapBlendingMode.Plus:
-                    return SKBlendMode.Plus;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(blendingMode), blendingMode, null);
-            }
+                BitmapBlendingMode.Unspecified => SKBlendMode.SrcOver,
+                BitmapBlendingMode.SourceOver => SKBlendMode.SrcOver,
+                BitmapBlendingMode.Source => SKBlendMode.Src,
+                BitmapBlendingMode.SourceIn => SKBlendMode.SrcIn,
+                BitmapBlendingMode.SourceOut => SKBlendMode.SrcOut,
+                BitmapBlendingMode.SourceAtop => SKBlendMode.SrcATop,
+                BitmapBlendingMode.Destination => SKBlendMode.Dst,
+                BitmapBlendingMode.DestinationIn => SKBlendMode.DstIn,
+                BitmapBlendingMode.DestinationOut => SKBlendMode.DstOut,
+                BitmapBlendingMode.DestinationOver => SKBlendMode.DstOver,
+                BitmapBlendingMode.DestinationAtop => SKBlendMode.DstATop,
+                BitmapBlendingMode.Xor => SKBlendMode.Xor,
+                BitmapBlendingMode.Plus => SKBlendMode.Plus,
+                BitmapBlendingMode.Screen => SKBlendMode.Screen,
+                BitmapBlendingMode.Overlay => SKBlendMode.Overlay,
+                BitmapBlendingMode.Darken => SKBlendMode.Darken,
+                BitmapBlendingMode.Lighten => SKBlendMode.Lighten,
+                BitmapBlendingMode.ColorDodge => SKBlendMode.ColorDodge,
+                BitmapBlendingMode.ColorBurn => SKBlendMode.ColorBurn,
+                BitmapBlendingMode.HardLight => SKBlendMode.HardLight,
+                BitmapBlendingMode.SoftLight => SKBlendMode.SoftLight,
+                BitmapBlendingMode.Difference => SKBlendMode.Difference,
+                BitmapBlendingMode.Exclusion => SKBlendMode.Exclusion,
+                BitmapBlendingMode.Multiply => SKBlendMode.Multiply,
+                BitmapBlendingMode.Hue => SKBlendMode.Hue,
+                BitmapBlendingMode.Saturation => SKBlendMode.Saturation,
+                BitmapBlendingMode.Color => SKBlendMode.Color,
+                BitmapBlendingMode.Luminosity => SKBlendMode.Luminosity,
+                _ => throw new ArgumentOutOfRangeException(nameof(blendingMode), blendingMode, null)
+            };
         }
 
         public static SKPoint ToSKPoint(this Point p)
         {
             return new SKPoint((float)p.X, (float)p.Y);
         }
-        
+
         public static SKPoint ToSKPoint(this Vector p)
         {
             return new SKPoint((float)p.X, (float)p.Y);
@@ -71,6 +79,21 @@ namespace Avalonia.Skia
         public static SKRect ToSKRect(this Rect r)
         {
             return new SKRect((float)r.X, (float)r.Y, (float)r.Right, (float)r.Bottom);
+        }
+
+        internal static SKRect ToSKRect(this LtrbRect r)
+        {
+            return new SKRect((float)r.Left, (float)r.Right, (float)r.Right, (float)r.Bottom);
+        }
+
+        public static SKRectI ToSKRectI(this PixelRect r)
+        {
+            return new SKRectI(r.X, r.Y, r.Right, r.Bottom);
+        }
+
+        internal static SKRectI ToSKRectI(this LtrbPixelRect r)
+        {
+            return new SKRectI(r.Left, r.Top, r.Right, r.Bottom);
         }
 
         public static SKRoundRect ToSKRoundRect(this RoundedRect r)
@@ -83,7 +106,7 @@ namespace Avalonia.Skia
                    {
                         r.RadiiTopLeft.ToSKPoint(), r.RadiiTopRight.ToSKPoint(),
                         r.RadiiBottomRight.ToSKPoint(), r.RadiiBottomLeft.ToSKPoint(),
-                   });            
+                   });
 
             return result;
         }
@@ -91,6 +114,16 @@ namespace Avalonia.Skia
         public static Rect ToAvaloniaRect(this SKRect r)
         {
             return new Rect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
+        }
+
+        public static PixelRect ToAvaloniaPixelRect(this SKRectI r)
+        {
+            return new PixelRect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
+        }
+
+        internal static LtrbPixelRect ToAvaloniaLtrbPixelRect(this SKRectI r)
+        {
+            return new LtrbPixelRect(r.Left, r.Top, r.Right, r.Bottom);
         }
 
         public static SKMatrix ToSKMatrix(this Matrix m)
@@ -103,15 +136,50 @@ namespace Avalonia.Skia
                 SkewY = (float)m.M12,
                 ScaleY = (float)m.M22,
                 TransY = (float)m.M32,
-                Persp0 = 0,
-                Persp1 = 0,
-                Persp2 = 1
+                Persp0 = (float)m.M13,
+                Persp1 = (float)m.M23,
+                Persp2 = (float)m.M33
             };
 
             return sm;
         }
 
-        public static SKColor ToSKColor(this Media.Color c)
+        public static SKMatrix44 ToSKMatrix44(this Matrix m)
+        {
+            var sm = new SKMatrix44
+            {
+                M00 = (float)m.M11,
+                M01 = (float)m.M12,
+                M02 = 0,
+                M03 = (float)m.M13,
+                M10 = (float)m.M21,
+                M11 = (float)m.M22,
+                M12 = 0,
+                M13 = (float)m.M23,
+                M20 = 0,
+                M21 = 0,
+                M22 = 1,
+                M23 = 0,
+                M30 = (float)m.M31,
+                M31 = (float)m.M32,
+                M32 = 0,
+                M33 = (float)m.M33
+            };
+
+            return sm;
+        }
+
+        internal static Matrix ToAvaloniaMatrix(this SKMatrix m) => new(
+            m.ScaleX, m.SkewY, m.Persp0,
+            m.SkewX, m.ScaleY, m.Persp1,
+            m.TransX, m.TransY, m.Persp2);
+
+        internal static Matrix ToAvaloniaMatrix(this SKMatrix44 m) => new(
+            m.M00, m.M01, m.M03,
+            m.M10, m.M11, m.M13,
+            m.M30, m.M31, m.M33);
+
+        public static SKColor ToSKColor(this Color c)
         {
             return new SKColor(c.R, c.G, c.B, c.A);
         }
@@ -124,7 +192,22 @@ namespace Avalonia.Skia
                 return SKColorType.Bgra8888;
             if (fmt == PixelFormat.Rgba8888)
                 return SKColorType.Rgba8888;
+            if (fmt == PixelFormat.Rgb32)
+                return SKColorType.Rgb888x;
             throw new ArgumentException("Unknown pixel format: " + fmt);
+        }
+
+        public static PixelFormat? ToAvalonia(this SKColorType colorType)
+        {
+            if (colorType == SKColorType.Rgb565)
+                return PixelFormats.Rgb565;
+            if (colorType == SKColorType.Bgra8888)
+                return PixelFormats.Bgra8888;
+            if (colorType == SKColorType.Rgba8888)
+                return PixelFormats.Rgba8888;
+            if (colorType == SKColorType.Rgb888x)
+                return PixelFormats.Rgb32;
+            return null;
         }
 
         public static PixelFormat ToPixelFormat(this SKColorType fmt)
@@ -160,14 +243,17 @@ namespace Avalonia.Skia
             };
         }
 
-        public static SKShaderTileMode ToSKShaderTileMode(this Media.GradientSpreadMethod m)
+        public static SKShaderTileMode ToSKShaderTileMode(this GradientSpreadMethod m)
         {
             switch (m)
             {
                 default:
-                case Media.GradientSpreadMethod.Pad: return SKShaderTileMode.Clamp;
-                case Media.GradientSpreadMethod.Reflect: return SKShaderTileMode.Mirror;
-                case Media.GradientSpreadMethod.Repeat: return SKShaderTileMode.Repeat;
+                case GradientSpreadMethod.Pad:
+                    return SKShaderTileMode.Clamp;
+                case GradientSpreadMethod.Reflect:
+                    return SKShaderTileMode.Mirror;
+                case GradientSpreadMethod.Repeat:
+                    return SKShaderTileMode.Repeat;
             }
         }
 
@@ -176,10 +262,33 @@ namespace Avalonia.Skia
             switch (a)
             {
                 default:
-                case TextAlignment.Left: return SKTextAlign.Left;
-                case TextAlignment.Center: return SKTextAlign.Center;
-                case TextAlignment.Right: return SKTextAlign.Right;
+                case TextAlignment.Left:
+                    return SKTextAlign.Left;
+                case TextAlignment.Center:
+                    return SKTextAlign.Center;
+                case TextAlignment.Right:
+                    return SKTextAlign.Right;
             }
+        }
+
+        public static SKStrokeCap ToSKStrokeCap(this PenLineCap cap)
+        {
+            return cap switch
+            {
+                PenLineCap.Round => SKStrokeCap.Round,
+                PenLineCap.Square => SKStrokeCap.Square,
+                _ => SKStrokeCap.Butt
+            };
+        }
+
+        public static SKStrokeJoin ToSKStrokeJoin(this PenLineJoin join)
+        {
+            return join switch
+            {
+                PenLineJoin.Bevel => SKStrokeJoin.Bevel,
+                PenLineJoin.Round => SKStrokeJoin.Round,
+                _ => SKStrokeJoin.Miter
+            };
         }
 
         public static TextAlignment ToAvalonia(this SKTextAlign a)
@@ -187,9 +296,12 @@ namespace Avalonia.Skia
             switch (a)
             {
                 default:
-                case SKTextAlign.Left: return TextAlignment.Left;
-                case SKTextAlign.Center: return TextAlignment.Center;
-                case SKTextAlign.Right: return TextAlignment.Right;
+                case SKTextAlign.Left:
+                    return TextAlignment.Left;
+                case SKTextAlign.Center:
+                    return TextAlignment.Center;
+                case SKTextAlign.Right:
+                    return TextAlignment.Right;
             }
         }
 
@@ -200,11 +312,23 @@ namespace Avalonia.Skia
                 SKFontStyleSlant.Upright => FontStyle.Normal,
                 SKFontStyleSlant.Italic => FontStyle.Italic,
                 SKFontStyleSlant.Oblique => FontStyle.Oblique,
-                _ => throw new ArgumentOutOfRangeException(nameof (slant), slant, null)
+                _ => throw new ArgumentOutOfRangeException(nameof(slant), slant, null)
             };
         }
 
-        public static SKPath Clone(this SKPath src)
+        public static SKFontStyleSlant ToSkia(this FontStyle style)
+        {
+            return style switch
+            {
+                FontStyle.Normal => SKFontStyleSlant.Upright,
+                FontStyle.Italic => SKFontStyleSlant.Italic,
+                FontStyle.Oblique => SKFontStyleSlant.Oblique,
+                _ => throw new ArgumentOutOfRangeException(nameof(style), style, null)
+            };
+        }
+
+        [return: NotNullIfNotNull(nameof(src))]
+        public static SKPath? Clone(this SKPath? src)
         {
             return src != null ? new SKPath(src) : null;
         }

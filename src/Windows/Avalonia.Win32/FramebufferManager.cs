@@ -1,17 +1,16 @@
 ﻿using System;
 using System.Threading;
-using Avalonia.Controls.Platform.Surfaces;
+using Avalonia.Platform.Surfaces;
 using Avalonia.Platform;
+using Avalonia.Platform.Internal;
 using Avalonia.Win32.Interop;
-
-#nullable enable
 
 namespace Avalonia.Win32
 {
     internal class FramebufferManager : IFramebufferPlatformSurface, IDisposable
     {
         private const int _bytesPerPixel = 4;
-        private const PixelFormat _format = PixelFormat.Bgra8888;
+        private static readonly PixelFormat s_format = PixelFormat.Bgra8888;
 
         private readonly IntPtr _hwnd;
         private readonly object _lock;
@@ -50,7 +49,7 @@ namespace Avalonia.Win32
 
                 return fb = new LockedFramebuffer(
                     framebufferData.Data.Address, framebufferData.Size, framebufferData.RowBytes,
-                    GetCurrentDpi(), _format, _onDisposeAction);
+                    GetCurrentDpi(), s_format, AlphaFormat.Premul, _onDisposeAction);
             }
             finally
             {
@@ -62,6 +61,8 @@ namespace Avalonia.Win32
                 }
             }
         }
+        
+        public IFramebufferRenderTarget CreateFramebufferRenderTarget() => new FuncFramebufferRenderTarget(Lock);
 
         public void Dispose()
         {
@@ -87,7 +88,7 @@ namespace Avalonia.Win32
 
         private Vector GetCurrentDpi()
         {
-            if (UnmanagedMethods.ShCoreAvailable && Win32Platform.WindowsVersion > PlatformConstants.Windows8)
+            if (UnmanagedMethods.GetDpiForMonitorAvailable)
             {
                 var monitor =
                     UnmanagedMethods.MonitorFromWindow(_hwnd, UnmanagedMethods.MONITOR.MONITOR_DEFAULTTONEAREST);
@@ -107,7 +108,7 @@ namespace Avalonia.Win32
 
         private static FramebufferData AllocateFramebufferData(int width, int height)
         {
-            var bitmapBlob = AvaloniaLocator.Current.GetService<IRuntimePlatform>().AllocBlob(width * height * _bytesPerPixel);
+            var bitmapBlob = new UnmanagedBlob(width * height * _bytesPerPixel);
 
             return new FramebufferData(bitmapBlob, width, height);
         }
@@ -156,7 +157,7 @@ namespace Avalonia.Win32
 
         private readonly struct FramebufferData
         {
-            public IUnmanagedBlob Data { get; }
+            public UnmanagedBlob Data { get; }
 
             public PixelSize Size { get; }
 
@@ -164,7 +165,7 @@ namespace Avalonia.Win32
 
             public UnmanagedMethods.BITMAPINFOHEADER Header { get; }
 
-            public FramebufferData(IUnmanagedBlob data, int width, int height)
+            public FramebufferData(UnmanagedBlob data, int width, int height)
             {
                 Data = data;
                 Size = new PixelSize(width, height);

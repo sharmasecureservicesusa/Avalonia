@@ -1,7 +1,10 @@
-using System;
+using Avalonia.Automation.Peers;
 using Avalonia.Input;
+using Avalonia.Reactive;
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
+using System;
+using System.Text;
 
 namespace Avalonia.Controls.Primitives
 {
@@ -14,12 +17,12 @@ namespace Avalonia.Controls.Primitives
         /// Defines the <see cref="ShowAccessKey"/> attached property.
         /// </summary>
         public static readonly AttachedProperty<bool> ShowAccessKeyProperty =
-            AvaloniaProperty.RegisterAttached<AccessText, Control, bool>("ShowAccessKey", inherits: true);
+            AccessKeyHandler.ShowAccessKeyProperty.AddOwner<AccessText>();
 
         /// <summary>
         /// The access key handler for the current window.
         /// </summary>
-        private IAccessKeyHandler _accessKeys;
+        private IAccessKeyHandler? _accessKeys;
 
         /// <summary>
         /// Initializes static members of the <see cref="AccessText"/> class.
@@ -40,7 +43,7 @@ namespace Avalonia.Controls.Primitives
         /// <summary>
         /// Gets the access key.
         /// </summary>
-        public char AccessKey
+        public string? AccessKey
         {
             get;
             private set;
@@ -51,44 +54,47 @@ namespace Avalonia.Controls.Primitives
         /// </summary>
         public bool ShowAccessKey
         {
-            get { return GetValue(ShowAccessKeyProperty); }
-            set { SetValue(ShowAccessKeyProperty, value); }
+            get => GetValue(ShowAccessKeyProperty);
+            set => SetValue(ShowAccessKeyProperty, value);
         }
 
         /// <summary>
         /// Renders the <see cref="AccessText"/> to a drawing context.
         /// </summary>
         /// <param name="context">The drawing context.</param>
-        public override void Render(DrawingContext context)
+        private protected override void RenderCore(DrawingContext context)
         {
-            base.Render(context);
-
+            base.RenderCore(context);
             int underscore = Text?.IndexOf('_') ?? -1;
 
             if (underscore != -1 && ShowAccessKey)
             {
-                var rect = TextLayout.HitTestTextPosition(underscore);
-                var offset = new Vector(0, -0.5);
+                var rect = TextLayout!.HitTestTextPosition(underscore);
+
+                var x1 = Math.Round(rect.Left, MidpointRounding.AwayFromZero);
+                var x2 = Math.Round(rect.Right, MidpointRounding.AwayFromZero);
+                var y = Math.Round(rect.Bottom, MidpointRounding.AwayFromZero) - 1.5;
+
                 context.DrawLine(
                     new Pen(Foreground, 1),
-                    rect.BottomLeft + offset,
-                    rect.BottomRight + offset);
+                    new Point(x1, y),
+                    new Point(x2, y));
             }
         }
 
         /// <inheritdoc/>
-        protected override TextLayout CreateTextLayout(Size constraint, string text)
+        protected override TextLayout CreateTextLayout(string? text)
         {
-            return base.CreateTextLayout(constraint, StripAccessKey(text));
+            return base.CreateTextLayout(RemoveAccessKeyMarker(text));
         }
 
         /// <inheritdoc/>
         protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
         {
             base.OnAttachedToVisualTree(e);
-            _accessKeys = (e.Root as IInputRoot)?.AccessKeyHandler;
+            _accessKeys = TopLevel.GetTopLevel(this)?.AccessKeyHandler;
 
-            if (_accessKeys != null && AccessKey != 0)
+            if (_accessKeys != null && !string.IsNullOrEmpty(AccessKey))
             {
                 _accessKeys.Register(AccessKey, this);
             }
@@ -99,39 +105,60 @@ namespace Avalonia.Controls.Primitives
         {
             base.OnDetachedFromVisualTree(e);
 
-            if (_accessKeys != null && AccessKey != 0)
+            if (_accessKeys != null)
             {
-                _accessKeys.Unregister(this);
+                if (!string.IsNullOrEmpty(AccessKey))
+                {
+                    _accessKeys.Unregister(this);
+                }
+
                 _accessKeys = null;
             }
         }
 
-        /// <summary>
-        /// Returns a string with the first underscore stripped.
-        /// </summary>
-        /// <param name="text">The text.</param>
-        /// <returns>The text with the first underscore stripped.</returns>
-        private string StripAccessKey(string text)
+        protected override AutomationPeer OnCreateAutomationPeer()
         {
-            var position = text.IndexOf('_');
+            return new NoneAutomationPeer(this);
+        }
 
-            if (position == -1)
+        internal static string? RemoveAccessKeyMarker(string? text)
+        {
+            if (!string.IsNullOrEmpty(text))
             {
-                return text;
+                var accessKeyMarker = "_";
+                var doubleAccessKeyMarker = accessKeyMarker + accessKeyMarker;
+                int index = FindAccessKeyMarker(text);
+                if (index >= 0 && index < text.Length - 1)
+                    text = text.Remove(index, 1);
+                text = text.Replace(doubleAccessKeyMarker, accessKeyMarker);
             }
-            else
+            return text;
+        }
+
+        private static int FindAccessKeyMarker(string text)
+        {
+            var length = text.Length;
+            var startIndex = 0;
+            while (startIndex < length)
             {
-                return text.Substring(0, position) + text.Substring(position + 1);
+                int index = text.IndexOf('_', startIndex);
+                if (index == -1)
+                    return -1;
+                if (index + 1 < length && text[index + 1] != '_')
+                    return index;
+                startIndex = index + 2;
             }
+
+            return -1;
         }
 
         /// <summary>
         /// Called when the <see cref="TextBlock.Text"/> property changes.
         /// </summary>
         /// <param name="text">The new text.</param>
-        private void TextChanged(string text)
+        private void TextChanged(string? text)
         {
-            var key = (char)0;
+            string? key = null;
 
             if (text != null)
             {
@@ -139,13 +166,14 @@ namespace Avalonia.Controls.Primitives
 
                 if (underscore != -1 && underscore < text.Length - 1)
                 {
-                    key = text[underscore + 1];
+                    var rune = Rune.GetRuneAt(text, underscore + 1);
+                    key = rune.ToString();
                 }
             }
 
             AccessKey = key;
 
-            if (_accessKeys != null && AccessKey != 0)
+            if (_accessKeys != null && !string.IsNullOrEmpty(AccessKey))
             {
                 _accessKeys.Register(AccessKey, this);
             }

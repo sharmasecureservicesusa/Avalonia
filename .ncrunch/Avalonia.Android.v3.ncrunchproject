@@ -1,6 +1,8 @@
 ﻿<ProjectConfiguration>
   <Settings>
+    <CustomBuildProperties>
+      <Value>TargetFramework = net10.0-android36.0</Value>
+    </CustomBuildProperties>
     <IgnoreThisComponentCompletely>True</IgnoreThisComponentCompletely>
-    <PreviouslyBuiltSuccessfully>True</PreviouslyBuiltSuccessfully>
   </Settings>
 </ProjectConfiguration>

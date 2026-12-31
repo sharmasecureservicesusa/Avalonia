@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Threading;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
-using Avalonia.Threading;
 using static Avalonia.LinuxFramebuffer.NativeUnsafeMethods;
 
 namespace Avalonia.LinuxFramebuffer.Input.EvDev
@@ -13,11 +12,8 @@ namespace Avalonia.LinuxFramebuffer.Input.EvDev
         private readonly EvDevDeviceDescription[] _deviceDescriptions;
         private readonly List<EvDevDeviceHandler> _handlers = new List<EvDevDeviceHandler>();
         private int _epoll;
-        private Queue<RawInputEventArgs> _inputQueue = new Queue<RawInputEventArgs>();
-        private bool _isQueueHandlerTriggered;
-        private object _lock = new object();
-        private Action<RawInputEventArgs> _onInput;
-        private IInputRoot _inputRoot;
+        private Action<RawInputEventArgs>? _onInput;
+        private IInputRoot? _inputRoot;
 
         public EvDevBackend(EvDevDeviceDescription[] devices)
         {
@@ -47,45 +43,9 @@ namespace Avalonia.LinuxFramebuffer.Input.EvDev
             }
         }
 
-        private void OnRawEvent(RawInputEventArgs obj)
-        {
-            lock (_lock)
-            {
-                _inputQueue.Enqueue(obj);
-                TriggerQueueHandler();
-            }
-                
-        }
-        
-        void TriggerQueueHandler()
-        {
-            if (_isQueueHandlerTriggered)
-                return;
-            _isQueueHandlerTriggered = true;
-            Dispatcher.UIThread.Post(InputQueueHandler, DispatcherPriority.Input);
+        private void OnRawEvent(RawInputEventArgs obj) => _onInput?.Invoke(obj);
 
-        }
-        
-        void InputQueueHandler()
-        {
-            RawInputEventArgs ev;
-            lock (_lock)
-            {
-                _isQueueHandlerTriggered = false;
-                if(_inputQueue.Count == 0)
-                    return;
-                ev = _inputQueue.Dequeue();
-            }
 
-            _onInput?.Invoke(ev);
-
-            lock (_lock)
-            {
-                if (_inputQueue.Count > 0)
-                    TriggerQueueHandler();
-            }
-        }
-        
         public void Initialize(IScreenInfoProvider info, Action<RawInputEventArgs> onInput)
         {
             _onInput = onInput;
@@ -93,7 +53,7 @@ namespace Avalonia.LinuxFramebuffer.Input.EvDev
             for (var c = 0; c < _deviceDescriptions.Length; c++)
             {
                 var description = _deviceDescriptions[c];
-                var dev = EvDevDevice.Open(description.Path);
+                var dev = EvDevDevice.Open(description.Path ?? string.Empty);
                 EvDevDeviceHandler handler;
                 if (description is EvDevTouchScreenDeviceDescription touch)
                     handler = new EvDevSingleTouchScreen(dev, touch, info) { InputRoot = _inputRoot };
@@ -126,7 +86,7 @@ namespace Avalonia.LinuxFramebuffer.Input.EvDev
             {
                 if (key.StartsWith("AVALONIA_EVDEV_DEVICE_"))
                 {
-                    var value = (string)env[key];
+                    var value = (string)env[key]!;
                     deviceDescriptions.Add(EvDevDeviceDescription.ParseFromEnv(value));
                 }
             }

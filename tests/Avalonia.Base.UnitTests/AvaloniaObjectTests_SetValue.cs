@@ -1,10 +1,11 @@
 using System;
 using Avalonia.Data;
 using Xunit;
+using Avalonia.UnitTests;
 
 namespace Avalonia.Base.UnitTests
 {
-    public class AvaloniaObjectTests_SetValue
+    public class AvaloniaObjectTests_SetValue : ScopedTestBase
     {
         [Fact]
         public void ClearValue_Clears_Value()
@@ -15,6 +16,21 @@ namespace Avalonia.Base.UnitTests
             target.ClearValue(Class1.FooProperty);
 
             Assert.Equal("foodefault", target.GetValue(Class1.FooProperty));
+        }
+
+        [Fact]
+        public void ClearValue_Resets_Value_To_Style_value()
+        {
+            Class1 target = new Class1();
+
+            target.SetValue(Class1.FooProperty, "style", BindingPriority.Style);
+            target.SetValue(Class1.FooProperty, "local");
+
+            Assert.Equal("local", target.GetValue(Class1.FooProperty));
+
+            target.ClearValue(Class1.FooProperty);
+
+            Assert.Equal("style", target.GetValue(Class1.FooProperty));
         }
 
         [Fact]
@@ -29,8 +45,8 @@ namespace Avalonia.Base.UnitTests
                 Assert.Same(target, s);
                 Assert.Equal(BindingPriority.Unset, e.Priority);
                 Assert.Equal(Class1.FooProperty, e.Property);
-                Assert.Equal("newvalue", (string)e.OldValue);
-                Assert.Equal("foodefault", (string)e.NewValue);
+                Assert.Equal("newvalue", (string?)e.OldValue);
+                Assert.Equal("foodefault", (string?)e.NewValue);
                 ++raised;
             };
 
@@ -98,8 +114,8 @@ namespace Avalonia.Base.UnitTests
             {
                 raised = s == target &&
                          e.Property == Class1.FooProperty &&
-                         (string)e.OldValue == "foodefault" &&
-                         (string)e.NewValue == "newvalue";
+                         (string?)e.OldValue == "foodefault" &&
+                         (string?)e.NewValue == "newvalue";
             };
 
             target.SetValue(Class1.FooProperty, "newvalue");
@@ -117,8 +133,8 @@ namespace Avalonia.Base.UnitTests
             {
                 raised = s == target &&
                          e.Property == Class1.FooProperty &&
-                         (string)e.OldValue == "foodefault" &&
-                         (string)e.NewValue == "newvalue";
+                         (string?)e.OldValue == "foodefault" &&
+                         (string?)e.NewValue == "newvalue";
             };
 
             target.SetValue(Class1.FooProperty, "newvalue", BindingPriority.Style);
@@ -212,7 +228,7 @@ namespace Avalonia.Base.UnitTests
         {
             Class2 target = new Class2();
 
-            target.SetValue((AvaloniaProperty)Class2.FlobProperty, new ImplictDouble(4));
+            target.SetValue((AvaloniaProperty)Class2.FlobProperty, new ImplicitDouble(4));
 
             var value = target.GetValue(Class2.FlobProperty);
             Assert.IsType<double>(value);
@@ -236,7 +252,7 @@ namespace Avalonia.Base.UnitTests
         {
             Class1 target = new Class1();
 
-            target.SetValue(Class1.FooProperty, "one", BindingPriority.TemplatedParent);
+            target.SetValue(Class1.FooProperty, "one", BindingPriority.Template);
             Assert.Equal("one", target.GetValue(Class1.FooProperty));
             target.SetValue(Class1.FooProperty, "two", BindingPriority.Style);
             Assert.Equal("one", target.GetValue(Class1.FooProperty));
@@ -316,6 +332,7 @@ namespace Avalonia.Base.UnitTests
             Class1 target = new Class1();
 
             var d = target.SetValue(Class1.FooProperty, "foo", BindingPriority.Style);
+            Assert.NotNull(d);
             d.Dispose();
 
             Assert.Equal("foodefault", target.GetValue(Class1.FooProperty));
@@ -328,6 +345,7 @@ namespace Avalonia.Base.UnitTests
 
             target.SetValue(Class1.FooProperty, "foo", BindingPriority.Style);
             var d = target.SetValue(Class1.FooProperty, "bar", BindingPriority.Style);
+            Assert.NotNull(d);
             d.Dispose();
 
             Assert.Equal("foo", target.GetValue(Class1.FooProperty));
@@ -340,6 +358,7 @@ namespace Avalonia.Base.UnitTests
 
             target.SetValue(Class1.FooProperty, "foo", BindingPriority.LocalValue);
             var d = target.SetValue(Class1.FooProperty, "bar", BindingPriority.Animation);
+            Assert.NotNull(d);
             d.Dispose();
 
             Assert.Equal("foo", target.GetValue(Class1.FooProperty));
@@ -365,9 +384,9 @@ namespace Avalonia.Base.UnitTests
             public static readonly StyledProperty<double?> FredProperty =
                 AvaloniaProperty.Register<Class2, double?>("Fred");
 
-            public Class1 Parent
+            public Class1? Parent
             {
-                get { return (Class1)InheritanceParent; }
+                get { return (Class1?)InheritanceParent; }
                 set { InheritanceParent = value; }
             }
         }
@@ -378,16 +397,16 @@ namespace Avalonia.Base.UnitTests
                 AvaloniaProperty.RegisterAttached<AttachedOwner, Class2, string>("Attached");
         }
 
-        private class ImplictDouble
+        private class ImplicitDouble
         {
-            public ImplictDouble(double value)
+            public ImplicitDouble(double value)
             {
                 Value = value;
             }
 
             public double Value { get; }
 
-            public static implicit operator double (ImplictDouble v)
+            public static implicit operator double (ImplicitDouble v)
             {
                 return v.Value;
             }

@@ -3,16 +3,36 @@ using System.Globalization;
 
 namespace Avalonia.Utilities
 {
-#if !BUILDTASK
-    public
-#endif
-    static class IdentifierParser
+    internal static class IdentifierParser
     {
-        public static ReadOnlySpan<char> ParseIdentifier(this ref CharacterReader r)
+        public static ReadOnlySpan<char> ParseIdentifier(this
+#if NET7SDK
+            scoped
+#endif
+            ref CharacterReader r)
         {
             if (IsValidIdentifierStart(r.Peek))
             {
                 return r.TakeWhile(c => IsValidIdentifierChar(c));
+            }
+            else
+            {
+                return ReadOnlySpan<char>.Empty;
+            }
+        }
+
+        /// <summary>
+        /// Parses an identifier that may name a nested type, e.g. "Outer+Inner".
+        /// </summary>
+        public static ReadOnlySpan<char> ParseTypeIdentifier(this
+#if NET7SDK
+            scoped
+#endif
+            ref CharacterReader r)
+        {
+            if (IsValidIdentifierStart(r.Peek))
+            {
+                return r.TakeWhile(c => IsValidIdentifierChar(c) || c == '+');
             }
             else
             {
@@ -40,6 +60,17 @@ namespace Avalonia.Utilities
                        cat == UnicodeCategory.Format ||
                        cat == UnicodeCategory.DecimalDigitNumber;
             }
+        }
+
+        internal static ReadOnlySpan<char> ParseNumber(this ref CharacterReader r)
+        {
+            return r.TakeWhile(c => IsValidNumberChar(c));
+        }
+
+        private static bool IsValidNumberChar(char c)
+        {
+            var cat = CharUnicodeInfo.GetUnicodeCategory(c);
+            return cat == UnicodeCategory.DecimalDigitNumber;
         }
     }
 }

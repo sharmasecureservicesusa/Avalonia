@@ -1,15 +1,15 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Linq;
-using System.Text;
-using Avalonia.Markup.Parsers;
-using Avalonia.Utilities;
+using Avalonia.Data.Core;
+using Avalonia.Data.Core.Parsers;
 using XamlX;
 using XamlX.Ast;
 using XamlX.Transform;
 using XamlX.Transform.Transformers;
 using XamlX.TypeSystem;
-using XamlParseException = XamlX.XamlParseException;
 
 namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
 {
@@ -24,8 +24,7 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
 
                 if (binding.Arguments.Count > 0 && binding.Arguments[0] is XamlAstTextNode bindingPathText)
                 {
-                    var reader = new CharacterReader(bindingPathText.Text.AsSpan());
-                    var (nodes, _) = BindingExpressionGrammar.Parse(ref reader);
+                    var nodes = GetBindingPath(bindingPathText);
 
                     if (convertedNode != null)
                     {
@@ -50,8 +49,7 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
 
                     if (bindingPathAssignment != null && bindingPathAssignment.Values[0] is XamlAstTextNode pathValue)
                     {
-                        var reader = new CharacterReader(pathValue.Text.AsSpan());
-                        var (nodes, _) = BindingExpressionGrammar.Parse(ref reader);
+                        var nodes = GetBindingPath(pathValue);
 
                         if (nodes.Count == 1 && nodes[0] is BindingExpressionGrammar.EmptyExpressionNode)
                         {
@@ -66,18 +64,38 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
 
                             bindingPathAssignment.Values[0] = new ParsedBindingPathNode(pathValue, context.GetAvaloniaTypes().CompiledBindingPath, nodes);
                         }
+
+                        foundPath = true;
                     }
+                }
+
+                if (!foundPath && convertedNode != null)
+                {
+                    var nodes = new List<BindingExpressionGrammar.INode> { convertedNode };
+                    binding.Arguments.Add(new ParsedBindingPathNode(binding, context.GetAvaloniaTypes().CompiledBindingPath, nodes));
                 }
             }
 
             return node;
         }
 
-        private static BindingExpressionGrammar.INode ConvertLongFormPropertiesToBindingExpressionNode(
+        private static List<BindingExpressionGrammar.INode> GetBindingPath(XamlAstTextNode node)
+        {
+            try
+            {
+                return BindingExpressionGrammar.Parse(node.Text).Nodes;
+            }
+            catch (ExpressionParseException ex)
+            {
+                throw new XamlTransformException($"Failed to parse binding path '{node.Text}': {ex.Message}", node, ex);
+            }
+        }
+
+        private static BindingExpressionGrammar.INode? ConvertLongFormPropertiesToBindingExpressionNode(
             AstTransformationContext context,
             XamlAstObjectNode binding)
         {
-            BindingExpressionGrammar.INode convertedNode = null;
+            BindingExpressionGrammar.INode? convertedNode = null;
 
             var syntheticCompiledBindingProperties = binding.Children.OfType<XamlAstXamlPropertyValueNode>()
                 .Where(v => v.Property is AvaloniaSyntheticCompiledBindingProperty)
@@ -104,12 +122,12 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
             }
             else if (elementNameProperty != null)
             {
-                throw new XamlParseException($"Invalid ElementName '{elementNameProperty.Values[0]}'.", elementNameProperty.Values[0]);
+                throw new XamlBindingsTransformException($"Invalid ElementName '{elementNameProperty.Values[0]}'.", elementNameProperty.Values[0]);
             }
 
             if (sourceProperty != null && convertedNode != null)
             {
-                throw new XamlParseException("Only one of ElementName, Source, or RelativeSource specified as a binding source. Only one property is allowed.", binding);
+                throw new XamlBindingsTransformException("Only one of ElementName, Source, or RelativeSource specified as a binding source. Only one property is allowed.", binding);
             }
 
             if (GetRelativeSourceObjectFromAssignment(
@@ -119,13 +137,16 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
             {
                 if (convertedNode != null)
                 {
-                    throw new XamlParseException("Only one of ElementName, Source, or RelativeSource specified as a binding source. Only one property is allowed.", binding);
+                    throw new XamlBindingsTransformException("Only one of ElementName, Source, or RelativeSource specified as a binding source. Only one property is allowed.", binding);
                 }
 
-                var mode = relativeSourceObject.Children
+                var modeProperty = relativeSourceObject.Children
                     .OfType<XamlAstXamlPropertyValueNode>()
-                    .FirstOrDefault(x => x.Property.GetClrProperty().Name == "Mode")
-                    ?.Values[0] is XamlAstTextNode modeAssignedValue ? modeAssignedValue.Text : null;
+                    .FirstOrDefault(x => x.Property.GetClrProperty().Name == "Mode")?
+                    .Values.FirstOrDefault() as XamlAstTextNode
+                    ?? relativeSourceObject.Arguments.OfType<XamlAstTextNode>().FirstOrDefault();
+                
+                var mode = modeProperty?.Text;
                 if (relativeSourceObject.Arguments.Count == 0 && mode == null)
                 {
                     mode = "FindAncestor";
@@ -133,27 +154,53 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
 
                 if (mode == "FindAncestor")
                 {
-                    var ancestorLevel = relativeSourceObject.Children
+                    var ancestorLevel = 0;
+                    var ancestorLevelNode = relativeSourceObject.Children
                         .OfType<XamlAstXamlPropertyValueNode>()
-                        .FirstOrDefault(x => x.Property.GetClrProperty().Name == "FindAncestor")
-                        ?.Values[0] is XamlAstTextNode ancestorLevelText ? int.Parse(ancestorLevelText.Text) - 1 : 0;
+                        .FirstOrDefault(x => x.Property.GetClrProperty().Name == "AncestorLevel")
+                        ?.Values[0];
+
+                    if (ancestorLevelNode is not null)
+                    {
+                        if (ancestorLevelNode is not XamlAstTextNode ancestorLevelText)
+                        {
+                            throw new XamlBindingsTransformException("Unsupported node for AncestorLevel property", ancestorLevelNode);
+                        }
+
+                        if (!int.TryParse(ancestorLevelText.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var level) || level < 1)
+                        {
+                            throw new XamlBindingsTransformException($"Invalid AncestorLevel '{ancestorLevelText.Text}'. AncestorLevel must be an integer greater than or equal to 1.", ancestorLevelText);
+                        }
+
+                        ancestorLevel = level - 1;
+                    }
 
                     var treeType = relativeSourceObject.Children
                         .OfType<XamlAstXamlPropertyValueNode>()
                         .FirstOrDefault(x => x.Property.GetClrProperty().Name == "Tree")
                         ?.Values[0] is XamlAstTextNode treeTypeValue ? treeTypeValue.Text : "Visual";
 
-                    var ancestorTypeName = relativeSourceObject.Children
+                    var ancestorType = relativeSourceObject.Children
                         .OfType<XamlAstXamlPropertyValueNode>()
                         .FirstOrDefault(x => x.Property.GetClrProperty().Name == "AncestorType")
-                        ?.Values[0] as XamlAstTextNode;
+                        ?.Values[0] switch
+                        {
+                            XamlAstTextNode textNode => TypeReferenceResolver.ResolveType(
+                                context,
+                                textNode.Text,
+                                false,
+                                textNode,
+                                true).GetClrType(),
+                            XamlTypeExtensionNode typeExtensionNode => typeExtensionNode.Value.GetClrType(),
+                            null => null,
+                            _ => throw new XamlBindingsTransformException($"Unsupported node for AncestorType property", relativeSourceObject)
+                        };
 
-                    IXamlType ancestorType = null;
-                    if (ancestorTypeName is null)
+                    if (ancestorType is null)
                     {
                         if (treeType == "Visual")
                         {
-                            throw new XamlParseException("AncestorType must be set for RelativeSourceMode.FindAncestor when searching the visual tree.", relativeSourceObject);
+                            throw new XamlBindingsTransformException("AncestorType must be set for RelativeSourceMode.FindAncestor when searching the visual tree.", relativeSourceObject);
                         }
                         else if (treeType == "Logical")
                         {
@@ -167,39 +214,28 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
 
                             if (ancestorType is null)
                             {
-                                throw new XamlX.XamlParseException("Unable to resolve implicit ancestor type based on XAML tree.", relativeSourceObject);
+                                throw new XamlBindingsTransformException("Unable to resolve implicit ancestor type based on XAML tree.", relativeSourceObject);
                             }
                         }
-                    }
-                    else
-                    {
-                        ancestorType = TypeReferenceResolver.ResolveType(
-                                            context,
-                                            ancestorTypeName.Text,
-                                            false,
-                                            ancestorTypeName,
-                                            true).GetClrType();
                     }
 
                     if (treeType == "Visual")
                     {
-                        convertedNode = new VisualAncestorBindingExpressionNode
+                        convertedNode = new VisualAncestorBindingExpressionNode(ancestorType!)
                         {
-                            Type = ancestorType,
                             Level = ancestorLevel
                         };
                     }
                     else if (treeType == "Logical")
                     {
-                        convertedNode = new LogicalAncestorBindingExpressionNode
+                        convertedNode = new LogicalAncestorBindingExpressionNode(ancestorType!)
                         {
-                            Type = ancestorType,
                             Level = ancestorLevel
                         };
                     }
                     else
                     {
-                        throw new XamlParseException($"Unknown tree type '{treeType}'.", binding);
+                        throw new XamlBindingsTransformException($"Unknown tree type '{treeType}'.", binding);
                     }
                 }
                 else if (mode == "DataContext")
@@ -212,21 +248,25 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
                 }
                 else if (mode == "TemplatedParent")
                 {
-                    var parentType = context.ParentNodes().OfType<AvaloniaXamlIlTargetTypeMetadataNode>()
+                    var contentTemplateNode = context.ParentNodes().OfType<AvaloniaXamlIlTargetTypeMetadataNode>()
                         .FirstOrDefault(x =>
-                            x.ScopeType == AvaloniaXamlIlTargetTypeMetadataNode.ScopeTypes.ControlTemplate)
-                        ?.TargetType.GetClrType();
-
-                    if (parentType is null)
+                            x.ScopeType == AvaloniaXamlIlTargetTypeMetadataNode.ScopeTypes.ControlTemplate);
+                    if (contentTemplateNode is null)
                     {
-                        throw new XamlParseException("A binding with a TemplatedParent RelativeSource has to be in a ControlTemplate.", binding);
+                        throw new XamlBindingsTransformException("A binding with a TemplatedParent RelativeSource has to be in a ControlTemplate.", binding);
                     }
 
-                    convertedNode = new TemplatedParentBindingExpressionNode { Type = parentType };
+                    var parentType = contentTemplateNode.TargetType.GetClrType();
+                    if (parentType is null)
+                    {
+                        throw new XamlBindingsTransformException("TargetType has to be set on ControlTemplate or it should be defined inside of a Style.", binding);
+                    } 
+
+                    convertedNode = new TemplatedParentBindingExpressionNode(parentType);
                 }
                 else
                 {
-                    throw new XamlParseException($"Unknown RelativeSource mode '{mode}'.", binding);
+                    throw new XamlBindingsTransformException($"Unknown RelativeSource mode '{mode}'.", binding);
                 }
             }
 
@@ -244,8 +284,8 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
 
         private static bool GetRelativeSourceObjectFromAssignment(
             AstTransformationContext context,
-            XamlAstXamlPropertyValueNode relativeSourceProperty,
-            out XamlAstObjectNode relativeSourceObject)
+            XamlAstXamlPropertyValueNode? relativeSourceProperty,
+            [NotNullWhen(true)] out XamlAstObjectNode? relativeSourceObject)
         {
             relativeSourceObject = null;
             if (relativeSourceProperty is null)
@@ -257,7 +297,7 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
             {
                 if (me.Type.GetClrType() != context.GetAvaloniaTypes().RelativeSource)
                 {
-                    throw new XamlParseException($"Expected an object of type 'Avalonia.Data.RelativeSource'. Found a object of type '{me.Type.GetClrType().GetFqn()}'", me);
+                    throw new XamlBindingsTransformException($"Expected an object of type 'Avalonia.Data.RelativeSource'. Found a object of type '{me.Type.GetClrType().GetFqn()}'", me);
                 }
 
                 relativeSourceObject = (XamlAstObjectNode)me.Value;
@@ -268,7 +308,7 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
             {
                 if (on.Type.GetClrType() != context.GetAvaloniaTypes().RelativeSource)
                 {
-                    throw new XamlParseException($"Expected an object of type 'Avalonia.Data.RelativeSource'. Found a object of type '{on.Type.GetClrType().GetFqn()}'", on);
+                    throw new XamlBindingsTransformException($"Expected an object of type 'Avalonia.Data.RelativeSource'. Found a object of type '{on.Type.GetClrType().GetFqn()}'", on);
                 }
 
                 relativeSourceObject = on;
@@ -304,36 +344,20 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers
         }
     }
 
-    class VisualAncestorBindingExpressionNode : BindingExpressionGrammar.INode
+    class VisualAncestorBindingExpressionNode(IXamlType type) : BindingExpressionGrammar.INode
     {
-        public IXamlType Type { get; set; }
+        public IXamlType Type { get; set; } = type;
         public int Level { get; set; }
     }
 
-    class LogicalAncestorBindingExpressionNode : BindingExpressionGrammar.INode
+    class LogicalAncestorBindingExpressionNode(IXamlType type) : BindingExpressionGrammar.INode
     {
-        public IXamlType Type { get; set; }
+        public IXamlType Type { get; set; } = type;
         public int Level { get; set; }
     }
 
-    class TemplatedParentBindingExpressionNode : BindingExpressionGrammar.INode
+    class TemplatedParentBindingExpressionNode(IXamlType type) : BindingExpressionGrammar.INode
     {
-        public IXamlType Type { get; set; }
-    }
-
-    class RawSourceBindingExpressionNode : XamlAstNode, BindingExpressionGrammar.INode
-    {
-        public RawSourceBindingExpressionNode(IXamlAstValueNode rawSource)
-            : base(rawSource)
-        {
-            RawSource = rawSource;
-        }
-
-        public IXamlAstValueNode RawSource { get; private set; }
-
-        public override void VisitChildren(IXamlAstVisitor visitor)
-        {
-            RawSource = (IXamlAstValueNode)RawSource.Visit(visitor);
-        }
+        public IXamlType Type { get; set; } = type;
     }
 }

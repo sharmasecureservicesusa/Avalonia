@@ -1,26 +1,31 @@
 using System;
+using Avalonia.Controls.Embedding;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Input.Raw;
 using Avalonia.Layout;
 using Avalonia.LogicalTree;
 using Avalonia.Platform;
+using Avalonia.Rendering;
+using Avalonia.Rendering.Composition;
 using Avalonia.Styling;
 using Avalonia.UnitTests;
 using Moq;
 using Xunit;
+using static Avalonia.Controls.UnitTests.MaskedTextBoxTests;
 
 namespace Avalonia.Controls.UnitTests
 {
-    public class TopLevelTests
+    public class TopLevelTests : ScopedTestBase
     {
         [Fact]
         public void IsAttachedToLogicalTree_Is_True()
         {
             using (UnitTestApplication.Start(TestServices.StyledWindow))
             {
-                var impl = new Mock<ITopLevelImpl>();
+                var impl = CreateMockTopLevelImpl();
                 var target = new TestTopLevel(impl.Object);
 
                 Assert.True(((ILogical)target).IsAttachedToLogicalTree);
@@ -32,7 +37,7 @@ namespace Avalonia.Controls.UnitTests
         {
             using (UnitTestApplication.Start(TestServices.StyledWindow))
             {
-                var impl = new Mock<ITopLevelImpl>();
+                var impl = CreateMockTopLevelImpl();
                 impl.Setup(x => x.ClientSize).Returns(new Size(123, 456));
 
                 var target = new TestTopLevel(impl.Object);
@@ -46,7 +51,7 @@ namespace Avalonia.Controls.UnitTests
         {
             using (UnitTestApplication.Start(TestServices.StyledWindow))
             {
-                var impl = new Mock<ITopLevelImpl>();
+                var impl = CreateMockTopLevelImpl();
                 impl.Setup(x => x.ClientSize).Returns(new Size(123, 456));
 
                 var target = new TestTopLevel(impl.Object);
@@ -60,7 +65,7 @@ namespace Avalonia.Controls.UnitTests
         {
             using (UnitTestApplication.Start(TestServices.StyledWindow))
             {
-                var impl = new Mock<ITopLevelImpl>();
+                var impl = CreateMockTopLevelImpl();
                 impl.Setup(x => x.ClientSize).Returns(new Size(123, 456));
 
                 var target = new TestTopLevel(impl.Object);
@@ -76,13 +81,13 @@ namespace Avalonia.Controls.UnitTests
 
             using (UnitTestApplication.Start(services))
             {
-                var impl = new Mock<ITopLevelImpl>();
+                var impl = CreateMockTopLevelImpl();
                 
-                var target = new TestTopLevel(impl.Object, Mock.Of<ILayoutManager>());
-
+                var target = new TestTopLevel(impl.Object);
+                
                 // The layout pass should be scheduled by the derived class.
-                var layoutManagerMock = Mock.Get(target.LayoutManager);
-                layoutManagerMock.Verify(x => x.ExecuteLayoutPass(), Times.Never);
+                Assert.Equal(0, target.Measured);
+                Assert.Equal(0, target.Arranged);
             }
         }
 
@@ -91,7 +96,7 @@ namespace Avalonia.Controls.UnitTests
         {
             using (UnitTestApplication.Start(TestServices.StyledWindow))
             {
-                var impl = new Mock<ITopLevelImpl>();
+                var impl = CreateMockTopLevelImpl();
                 impl.SetupProperty(x => x.Resized);
                 impl.SetupGet(x => x.RenderScaling).Returns(1);
 
@@ -117,7 +122,7 @@ namespace Avalonia.Controls.UnitTests
         {
             using (UnitTestApplication.Start(TestServices.StyledWindow))
             {
-                var impl = new Mock<ITopLevelImpl>();
+                var impl = CreateMockTopLevelImpl();
                 impl.Setup(x => x.ClientSize).Returns(new Size(123, 456));
 
                 var target = new TestTopLevel(impl.Object);
@@ -133,13 +138,12 @@ namespace Avalonia.Controls.UnitTests
         {
             using (UnitTestApplication.Start(TestServices.StyledWindow))
             {
-                var impl = new Mock<ITopLevelImpl>();
-                impl.SetupAllProperties();
+                var impl = CreateMockTopLevelImpl(true);
                 impl.Setup(x => x.ClientSize).Returns(new Size(123, 456));
 
                 // The user has resized the window, so we can no longer auto-size.
                 var target = new TestTopLevel(impl.Object);
-                impl.Object.Resized(new Size(100, 200), PlatformResizeReason.Unspecified);
+                impl.Object.Resized!(new Size(100, 200), WindowResizeReason.Unspecified);
 
                 Assert.Equal(100, target.Width);
                 Assert.Equal(200, target.Height);
@@ -151,16 +155,90 @@ namespace Avalonia.Controls.UnitTests
         {
             using (UnitTestApplication.Start(TestServices.StyledWindow))
             {
-                var impl = new Mock<ITopLevelImpl>();
-                impl.SetupAllProperties();
+                var impl = CreateMockTopLevelImpl(true);
 
                 bool raised = false;
                 var target = new TestTopLevel(impl.Object);
                 target.Closed += (s, e) => raised = true;
 
-                impl.Object.Closed();
+                impl.Object.Closed!();
 
                 Assert.True(raised);
+            }
+        }
+
+        [Fact]
+        public void Impl_Close_Should_Raise_Closed_Event_Only_Once()
+        {
+            using (UnitTestApplication.Start(TestServices.StyledWindow))
+            {
+                var impl = CreateMockTopLevelImpl(true);
+
+                var raised = 0;
+                var target = new TestTopLevel(impl.Object);
+                target.Closed += (s, e) => raised++;
+
+                impl.Object.Closed!();
+                impl.Object.Closed!();
+
+                Assert.Equal(1, raised);
+            }
+        }
+
+        [Fact]
+        public void EmbeddableControlRoot_Dispose_Should_Raise_Closed_Event()
+        {
+            using (UnitTestApplication.Start(TestServices.StyledWindow))
+            {
+                var impl = CreateMockTopLevelImpl(true);
+
+                var raised = 0;
+                var target = new EmbeddableControlRoot(impl.Object);
+                target.Closed += (s, e) => raised++;
+
+                target.Dispose();
+
+                Assert.Equal(1, raised);
+            }
+        }
+
+        [Fact]
+        public void EmbeddableControlRoot_Dispose_After_Impl_Close_Should_Raise_Closed_Event_Only_Once()
+        {
+            using (UnitTestApplication.Start(TestServices.StyledWindow))
+            {
+                var impl = CreateMockTopLevelImpl(true);
+
+                var raised = 0;
+                var target = new EmbeddableControlRoot(impl.Object);
+                target.Closed += (s, e) => raised++;
+
+                impl.Object.Closed!();
+                target.Dispose();
+
+                Assert.Equal(1, raised);
+            }
+        }
+
+        [Fact]
+        public void EmbeddableControlRoot_Dispose_Should_Dispose_Impl_Before_Teardown()
+        {
+            using (UnitTestApplication.Start(TestServices.StyledWindow))
+            {
+                var impl = CreateMockTopLevelImpl(true);
+
+                var closedRaised = false;
+                var implDisposedBeforeClosed = false;
+                impl.Setup(x => x.Dispose()).Callback(() => implDisposedBeforeClosed = !closedRaised);
+
+                var target = new EmbeddableControlRoot(impl.Object);
+                target.Closed += (s, e) => closedRaised = true;
+
+                target.Dispose();
+
+                impl.Verify(x => x.Dispose(), Times.Once);
+                Assert.True(implDisposedBeforeClosed);
+                Assert.True(closedRaised);
             }
         }
 
@@ -169,8 +247,7 @@ namespace Avalonia.Controls.UnitTests
         {
             using (UnitTestApplication.Start(TestServices.StyledWindow))
             {
-                var impl = new Mock<ITopLevelImpl>();
-                impl.SetupAllProperties();
+                var impl = CreateMockTopLevelImpl(true);
 
                 var target = new TestTopLevel(impl.Object);
                 var raised = 0;
@@ -183,7 +260,7 @@ namespace Avalonia.Controls.UnitTests
                     ++raised;
                 };
 
-                impl.Object.Closed();
+                impl.Object.Closed!();
 
                 Assert.Equal(1, raised);
             }
@@ -193,22 +270,28 @@ namespace Avalonia.Controls.UnitTests
         public void Impl_Input_Should_Pass_Input_To_InputManager()
         {
             var inputManagerMock = new Mock<IInputManager>();
+            inputManagerMock.DefaultValue = DefaultValue.Mock;
+            inputManagerMock.SetupAllProperties();
+
             var services = TestServices.StyledWindow.With(inputManager: inputManagerMock.Object);
 
             using (UnitTestApplication.Start(services))
             {
-                var impl = new Mock<ITopLevelImpl>();
-                impl.SetupAllProperties();
+                var impl = CreateMockTopLevelImpl(true);
 
                 var target = new TestTopLevel(impl.Object);
 
                 var input = new RawKeyEventArgs(
                     new Mock<IKeyboardDevice>().Object,
                     0,
-                    target,
+                    target.InputRoot,
                     RawKeyEventType.KeyDown,
-                    Key.A, RawInputModifiers.None);
-                impl.Object.Input(input);
+                    Key.A,
+                    RawInputModifiers.None,
+                    PhysicalKey.A,
+                    "a");
+
+                impl.Object.Input!(input);
 
                 inputManagerMock.Verify(x => x.ProcessInput(input));
             }
@@ -219,16 +302,14 @@ namespace Avalonia.Controls.UnitTests
         {
             using (UnitTestApplication.Start(TestServices.StyledWindow))
             {
-                var impl = new Mock<ITopLevelImpl>();
-                impl.SetupAllProperties();
+                var impl = CreateMockTopLevelImpl(true);
                 var target = new TestTopLevel(impl.Object);
                 var child = new TestTopLevel(impl.Object);
 
                 target.Template = CreateTemplate();
                 target.Content = child;
                 target.ApplyTemplate();
-
-                Assert.Throws<InvalidOperationException>(() => target.Presenter.ApplyTemplate());
+                Assert.Throws<InvalidOperationException>(() => target.Presenter!.ApplyTemplate());
             }
         }
 
@@ -237,50 +318,72 @@ namespace Avalonia.Controls.UnitTests
         {
             using (UnitTestApplication.Start(TestServices.StyledWindow))
             {
-                var impl = new Mock<ITopLevelImpl>();
-                impl.SetupAllProperties();
+                var impl = CreateMockTopLevelImpl(true);
                 var target = new TestTopLevel(impl.Object);
                 var raised = false;
 
                 target.ResourcesChanged += (_, __) => raised = true;
-                Application.Current.Resources.Add("foo", "bar");
+                Application.Current!.Resources.Add("foo", "bar");
 
                 Assert.True(raised);
             }
         }
 
         [Fact]
-        public void Close_Should_Notify_MouseDevice()
+        public void XButton1Down_Should_Raise_BackRequested()
         {
-            using (UnitTestApplication.Start(TestServices.StyledWindow))
-            {
-                var impl = new Mock<ITopLevelImpl>();
-                var mouseDevice = new Mock<IMouseDevice>();
-                impl.SetupAllProperties();
-                impl.Setup(x => x.MouseDevice).Returns(mouseDevice.Object);
+            // Regression test: prior to this fix, the PreProcess subscription compared
+            // e.Root against 'this' (the TopLevel/Window), but e.Root is set to the
+            // PresentationSource (the IInputRoot), not the Window itself. The comparison
+            // always failed so BackRequested was never raised for XButton1Down.
+            var services = TestServices.StyledWindow.With(inputManager: new InputManager());
 
+            using (UnitTestApplication.Start(services))
+            {
+                var impl = CreateMockTopLevelImpl(true);
                 var target = new TestTopLevel(impl.Object);
 
-                impl.Object.Closed();
+                var raised = false;
+                target.BackRequested += (_, _) => raised = true;
 
-                mouseDevice.Verify(x => x.TopLevelClosed(target));
+                var mouseDevice = new MouseDevice(new Pointer(0, PointerType.Mouse, true));
+                impl.Object.Input!(new RawPointerEventArgs(
+                    mouseDevice,
+                    timestamp: 0,
+                    target.InputRoot,
+                    RawPointerEventType.XButton1Down,
+                    new RawPointerPoint { Position = default },
+                    RawInputModifiers.None));
+
+                Assert.True(raised);
             }
         }
 
         [Fact]
-        public void Close_Should_Dispose_LayoutManager()
+        public void TopLevel_Should_Unfocus_When_Impl_Focus_Is_Lost()
         {
-            using (UnitTestApplication.Start(TestServices.StyledWindow))
+            using (UnitTestApplication.Start(TestServices.RealFocus))
             {
-                var impl = new Mock<ITopLevelImpl>();
-                impl.SetupAllProperties();
+                var impl = CreateMockTopLevelImpl(true);
+                var content = new TextBox()
+                {
+                    Focusable = true
+                };
+                var target = new TestTopLevel(impl.Object)
+                {
+                    Template = CreateTemplate(),
+                    Focusable = true,
+                    Content = content
+                };
 
-                var layoutManager = new Mock<ILayoutManager>();
-                var target = new TestTopLevel(impl.Object, layoutManager.Object);
+                target.LayoutManager.ExecuteInitialLayoutPass();
 
-                impl.Object.Closed();
+                content.Focus();
+                Assert.True(content.IsFocused);
 
-                layoutManager.Verify(x => x.Dispose());
+                impl.Object.LostFocus?.Invoke();
+
+                Assert.False(content.IsFocused);
             }
         }
 
@@ -289,7 +392,7 @@ namespace Avalonia.Controls.UnitTests
         {
             using (UnitTestApplication.Start(TestServices.StyledWindow))
             {
-                var impl = new Mock<ITopLevelImpl>();
+                var impl = CreateMockTopLevelImpl();
                 impl.SetupGet(x => x.RenderScaling).Returns(1);
 
                 var child = new Border { Classes = { "foo" } };
@@ -311,18 +414,19 @@ namespace Avalonia.Controls.UnitTests
                     }
                 };
 
-                Application.Current.Styles.Add(style);
+                var application = Application.Current!;
+                application.Styles.Add(style);
                 target.LayoutManager.ExecuteInitialLayoutPass();
 
                 Assert.Equal(new Thickness(2), child.BorderThickness);
 
-                Application.Current.Styles.Remove(style);
+                application.Styles.Remove(style);
 
                 Assert.Equal(new Thickness(0), child.BorderThickness);
             }
         }
 
-        private FuncControlTemplate<TestTopLevel> CreateTemplate()
+        private static FuncControlTemplate<TestTopLevel> CreateTemplate()
         {
             return new FuncControlTemplate<TestTopLevel>((x, scope) =>
                 new ContentPresenter
@@ -332,18 +436,30 @@ namespace Avalonia.Controls.UnitTests
                 }.RegisterInNameScope(scope));
         }
 
-        private class TestTopLevel : TopLevel
+        private static Mock<ITopLevelImpl> CreateMockTopLevelImpl(bool setupProperties = false)
         {
-            private readonly ILayoutManager _layoutManager;
-            public bool IsClosed { get; private set; }
+            var topLevel = new Mock<ITopLevelImpl>();
+            if (setupProperties)
+                topLevel.SetupAllProperties();
+            topLevel.Setup(x => x.RenderScaling).Returns(1);
+            topLevel.Setup(x => x.Compositor).Returns(RendererMocks.CreateDummyCompositor());
+            return topLevel;
+        }
 
-            public TestTopLevel(ITopLevelImpl impl, ILayoutManager layoutManager = null)
-                : base(impl)
+        private class TestTopLevel(ITopLevelImpl impl) : TopLevel(impl)
+        {
+            public int Measured, Arranged;
+            protected override Size MeasureCore(Size availableSize)
             {
-                _layoutManager = layoutManager ?? new LayoutManager(this);
+                Measured++;
+                return base.MeasureCore(availableSize);
             }
 
-            protected override ILayoutManager CreateLayoutManager() => _layoutManager;
+            protected override void ArrangeCore(Rect finalRect)
+            {
+                Arranged++;
+                base.ArrangeCore(finalRect);
+            }
         }
     }
 }

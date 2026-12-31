@@ -1,15 +1,14 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
-using System.Reactive.Disposables;
 using Avalonia.Controls;
-using Avalonia.Platform.Interop;
+using Avalonia.Controls.Primitives;
 
 namespace Avalonia.Native.Interop
 {
-    class MenuEvents : CallbackBase, IAvnMenuEvents
+    class MenuEvents : NativeCallbackBase, IAvnMenuEvents
     {
-        private IAvnMenu _parent;
+        private IAvnMenu? _parent;
 
         public void Initialise(IAvnMenu parent)
         {
@@ -44,11 +43,23 @@ namespace Avalonia.Native.Interop.Impl
 {
     partial class __MicroComIAvnMenuProxy
     {
-        private MenuEvents _events;
         private AvaloniaNativeMenuExporter _exporter;
         private List<__MicroComIAvnMenuItemProxy> _menuItems = new List<__MicroComIAvnMenuItemProxy>();
         private Dictionary<NativeMenuItemBase, __MicroComIAvnMenuItemProxy> _menuItemLookup = new Dictionary<NativeMenuItemBase, __MicroComIAvnMenuItemProxy>();
-        private CompositeDisposable _propertyDisposables = new CompositeDisposable();
+
+        private void UpdateTitle(string? title)
+        {
+            if (OperatingSystem.IsMacOS())
+            {
+                // macOS does not process access key markers, so remove them.
+                title = AccessText.RemoveAccessKeyMarker(title);
+            }
+            if (string.IsNullOrWhiteSpace(title))
+            {
+                title = "";
+            }
+            SetTitle(title);
+        }
 
         public void RaiseNeedsUpdate()
         {
@@ -71,23 +82,13 @@ namespace Avalonia.Native.Interop.Impl
 
         public static __MicroComIAvnMenuProxy Create(IAvaloniaNativeFactory factory)
         {
-            var events = new MenuEvents();
+            using var events = new MenuEvents();
 
             var menu = (__MicroComIAvnMenuProxy)factory.CreateMenu(events);
 
             events.Initialise(menu);
 
-            menu._events = events;
-
             return menu;
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                _events.Dispose();
-            }
         }
 
         private void RemoveAndDispose(__MicroComIAvnMenuItemProxy item)
@@ -123,7 +124,7 @@ namespace Avalonia.Native.Interop.Impl
             return result;
         }
 
-        private __MicroComIAvnMenuItemProxy CreateNew(IAvaloniaNativeFactory factory, NativeMenuItemBase item)
+        private static __MicroComIAvnMenuItemProxy CreateNew(IAvaloniaNativeFactory factory, NativeMenuItemBase item)
         {
             var nativeItem = (__MicroComIAvnMenuItemProxy)(item is NativeMenuItemSeparator ?
                 factory.CreateMenuItemSeparator() :
@@ -133,15 +134,14 @@ namespace Avalonia.Native.Interop.Impl
             return nativeItem;
         }
 
-        internal void Initialize(AvaloniaNativeMenuExporter exporter, NativeMenu managedMenu, string title)
+        internal void Initialize(AvaloniaNativeMenuExporter exporter, NativeMenu managedMenu, string? title)
         {
             _exporter = exporter;
             ManagedMenu = managedMenu;
 
             ((INotifyCollectionChanged)ManagedMenu.Items).CollectionChanged += OnMenuItemsChanged;
 
-            if (!string.IsNullOrWhiteSpace(title)) 
-                SetTitle(title);
+            UpdateTitle(title);
         }
 
         public void Deinitialise()
@@ -164,7 +164,7 @@ namespace Avalonia.Native.Interop.Impl
 
             for (int i = 0; i < menu.Items.Count; i++)
             {
-                __MicroComIAvnMenuItemProxy nativeItem;
+                __MicroComIAvnMenuItemProxy? nativeItem;
 
                 if (i >= _menuItems.Count)
                 {
@@ -195,7 +195,7 @@ namespace Avalonia.Native.Interop.Impl
             }
         }
 
-        private void OnMenuItemsChanged(object sender, NotifyCollectionChangedEventArgs e)
+        private void OnMenuItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
         {
             _exporter.QueueReset();
         }

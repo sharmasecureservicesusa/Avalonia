@@ -1,146 +1,67 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Linq.Expressions;
+using System.Diagnostics;
 using System.Reflection;
 
-namespace Avalonia.Data.Core.Plugins
+namespace Avalonia.Data.Core.Plugins;
+
+internal class MethodAccessorPlugin : IPropertyAccessorPlugin
 {
-    public class MethodAccessorPlugin : IPropertyAccessorPlugin
+    private readonly MethodInfo _method;
+    private readonly Type _delegateType;
+
+    public MethodAccessorPlugin(MethodInfo method, Type delegateType)
     {
-        private readonly Dictionary<(Type, string), MethodInfo> _methodLookup =
-            new Dictionary<(Type, string), MethodInfo>();
+        _method = method;
+        _delegateType = delegateType;
+    }
 
-        public bool Match(object obj, string methodName) => GetFirstMethodWithName(obj.GetType(), methodName) != null;
+    public bool Match(object obj, string propertyName)
+    {
+        throw new InvalidOperationException("The MethodAccessorPlugin does not support dynamic matching");
+    }
 
-        public IPropertyAccessor Start(WeakReference<object> reference, string methodName)
+    public IPropertyAccessor Start(WeakReference<object?> reference, string propertyName)
+    {
+        Debug.Assert(_method.Name == propertyName);
+        return new Accessor(reference, _method, _delegateType);
+    }
+
+    private sealed class Accessor : PropertyAccessorBase
+    {
+        public Accessor(WeakReference<object?> reference, MethodInfo method, Type delegateType)
         {
-            Contract.Requires<ArgumentNullException>(reference != null);
-            Contract.Requires<ArgumentNullException>(methodName != null);
+            _ = reference ?? throw new ArgumentNullException(nameof(reference));
+            _ = method ?? throw new ArgumentNullException(nameof(method));
 
-            reference.TryGetTarget(out object instance);
+            PropertyType = delegateType;
 
-            var method = GetFirstMethodWithName(instance.GetType(), methodName);
-
-            if (method != null)
+            if (method.IsStatic)
             {
-                var parameters = method.GetParameters();
-
-                if (parameters.Length + (method.ReturnType == typeof(void) ? 0 : 1) > 8)
-                {
-                    var exception = new ArgumentException(
-                        "Cannot create a binding accessor for a method with more than 8 parameters or more than 7 parameters if it has a non-void return type.",
-                        nameof(methodName));
-                    return new PropertyError(new BindingNotification(exception, BindingErrorType.Error));
-                }
-
-                return new Accessor(reference, method, parameters);
+                Value = method.CreateDelegate(PropertyType);
             }
-            else
+            else if (reference.TryGetTarget(out var target))
             {
-                var message = $"Could not find CLR method '{methodName}' on '{instance}'";
-                var exception = new MissingMemberException(message);
-                return new PropertyError(new BindingNotification(exception, BindingErrorType.Error));
+                Value = method.CreateDelegate(PropertyType, target);
             }
         }
 
-        private MethodInfo GetFirstMethodWithName(Type type, string methodName)
+        public override Type? PropertyType { get; }
+
+        public override object? Value { get; }
+
+        public override bool SetValue(object? value, BindingPriority priority) => false;
+
+        protected override void SubscribeCore()
         {
-            var key = (type, methodName);
-
-            if (!_methodLookup.TryGetValue(key, out MethodInfo methodInfo))
+            try
             {
-                methodInfo = TryFindAndCacheMethod(type, methodName);
+                PublishValue(Value);
             }
-
-            return methodInfo;
+            catch { }
         }
 
-        private MethodInfo TryFindAndCacheMethod(Type type, string methodName)
+        protected override void UnsubscribeCore()
         {
-            MethodInfo found = null;
-
-            const BindingFlags bindingFlags =
-                BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance;
-
-            var methods = type.GetMethods(bindingFlags);
-
-            foreach (MethodInfo methodInfo in methods)
-            {
-                if (methodInfo.Name == methodName)
-                {
-                    found = methodInfo;
-
-                    break;
-                }
-            }
-
-            _methodLookup.Add((type, methodName), found);
-
-            return found;
-        }
-
-        private sealed class Accessor : PropertyAccessorBase
-        {
-            public Accessor(WeakReference<object> reference, MethodInfo method, ParameterInfo[] parameters)
-            {
-                Contract.Requires<ArgumentNullException>(reference != null);
-                Contract.Requires<ArgumentNullException>(method != null);
-
-                var returnType = method.ReturnType;
-                bool hasReturn = returnType != typeof(void);
-
-                var signatureTypeCount = (hasReturn ? 1 : 0) + parameters.Length;
-
-                var paramTypes = new Type[signatureTypeCount];
-
-                for (var i = 0; i < parameters.Length; i++)
-                {
-                    ParameterInfo parameter = parameters[i];
-
-                    paramTypes[i] = parameter.ParameterType;
-                }
-
-                if (hasReturn)
-                {
-                    paramTypes[paramTypes.Length - 1] = returnType;
-
-                    PropertyType = Expression.GetFuncType(paramTypes);
-                }
-                else
-                {
-                    PropertyType = Expression.GetActionType(paramTypes);
-                }
-
-                if (method.IsStatic)
-                {
-                    Value = method.CreateDelegate(PropertyType);
-                }
-                else
-                {
-                    reference.TryGetTarget(out object target);
-
-                    Value = method.CreateDelegate(PropertyType, target);
-                }
-            }
-
-            public override Type PropertyType { get; }
-
-            public override object Value { get; }
-
-            public override bool SetValue(object value, BindingPriority priority) => false;
-
-            protected override void SubscribeCore()
-            {
-                try
-                {
-                    PublishValue(Value);
-                }
-                catch { }
-            }
-
-            protected override void UnsubscribeCore()
-            {
-            }
         }
     }
 }

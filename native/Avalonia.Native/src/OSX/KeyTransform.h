@@ -1,14 +1,20 @@
 #ifndef keytransform_h
 #define keytransform_h
+
+#import <cstdint>
 #include "common.h"
-#include <map>
 
-extern std::map<int, AvnKey> s_KeyMap;
+AvnPhysicalKey PhysicalKeyFromScanCode(uint16_t scanCode);
 
-extern std::map<AvnKey, int> s_AvnKeyMap;
+AvnKey VirtualKeyFromScanCode(uint16_t scanCode, NSEventModifierFlags modifierFlags);
 
-extern std::map<int, const char*> s_QwertyKeyMap;
+// With useLayoutFallback, an input method without its own layout data uses the keyboard layout that it types with
+NSString* KeySymbolFromScanCode(uint16_t scanCode, NSEventModifierFlags modifierFlags, bool useLayoutFallback = false);
 
-extern std::map<AvnKey, int> s_UnicodeKeyMap;
+uint16_t MenuCharFromVirtualKey(AvnKey key);
+
+// Gets the pressed modifiers that change the key's characters: Shift and Option. Control and Command are never consumed.
+// Returns false when no keyboard layout data is available.
+bool ConsumedModifiersFromScanCode(uint16_t scanCode, NSEventModifierFlags modifierFlags, AvnInputModifiers* result);
 
 #endif

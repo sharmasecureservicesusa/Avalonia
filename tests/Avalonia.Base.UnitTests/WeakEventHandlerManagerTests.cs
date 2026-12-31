@@ -1,8 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 using Avalonia.Utilities;
 using Xunit;
 
@@ -12,24 +8,24 @@ namespace Avalonia.Base.UnitTests
     {
         class EventSource
         {
-            public event EventHandler<EventArgs> Event;
+            public event EventHandler<EventArgs>? Event;
 
             public void Fire()
             {
-                Event?.Invoke(this, new EventArgs());
+                Event?.Invoke(this, EventArgs.Empty);
             }
         }
 
         class Subscriber
         {
-            private readonly Action _onEvent;
+            private readonly Action? _onEvent;
 
             public Subscriber(Action onEvent)
             {
                 _onEvent = onEvent;
             }
 
-            public void OnEvent(object sender, EventArgs ev)
+            public void OnEvent(object? sender, EventArgs ev)
             {
                 _onEvent?.Invoke();
             }
@@ -79,7 +75,7 @@ namespace Avalonia.Base.UnitTests
             Assert.False(handled);
         }
 
-        private void AddCollectableSubscriber(EventSource source, string name, Action func)
+        private static void AddCollectableSubscriber(EventSource source, string name, Action func)
         {
             WeakEventHandlerManager.Subscribe<EventSource, EventArgs, Subscriber>(source, name, new Subscriber(func).OnEvent);
         }

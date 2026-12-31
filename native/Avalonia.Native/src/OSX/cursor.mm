@@ -1,26 +1,26 @@
 #include "common.h"
 #include "cursor.h"
-#include <map>
 
 class CursorFactory : public ComSingleObject<IAvnCursorFactory, &IID_IAvnCursorFactory>
 {
-    Cursor* arrowCursor = new Cursor([NSCursor arrowCursor]);
-    Cursor* crossCursor = new Cursor([NSCursor crosshairCursor]);
-    Cursor* resizeUpCursor = new Cursor([NSCursor resizeUpCursor]);
-    Cursor* resizeDownCursor = new Cursor([NSCursor resizeDownCursor]);
-    Cursor* resizeUpDownCursor = new Cursor([NSCursor resizeUpDownCursor]);
-    Cursor* dragCopyCursor = new Cursor([NSCursor dragCopyCursor]);
-    Cursor* dragLinkCursor = new Cursor([NSCursor dragLinkCursor]);
-    Cursor* pointingHandCursor = new Cursor([NSCursor pointingHandCursor]);
-    Cursor* contextualMenuCursor = new Cursor([NSCursor contextualMenuCursor]);
-    Cursor* IBeamCursor = new Cursor([NSCursor IBeamCursor]);
-    Cursor* resizeLeftCursor = new Cursor([NSCursor resizeLeftCursor]);
-    Cursor* resizeRightCursor = new Cursor([NSCursor resizeRightCursor]);
-    Cursor* resizeWestEastCursor = new Cursor([NSCursor resizeLeftRightCursor]);
-    Cursor* operationNotAllowedCursor = new Cursor([NSCursor operationNotAllowedCursor]);
-    Cursor* noCursor = new Cursor([NSCursor arrowCursor], true);
+    ComPtr<Cursor> arrowCursor = comnew<Cursor>([NSCursor arrowCursor]);
+    ComPtr<Cursor> crossCursor = comnew<Cursor>([NSCursor crosshairCursor]);
+    ComPtr<Cursor> resizeUpCursor = comnew<Cursor>([NSCursor resizeUpCursor]);
+    ComPtr<Cursor> resizeDownCursor = comnew<Cursor>([NSCursor resizeDownCursor]);
+    ComPtr<Cursor> resizeUpDownCursor = comnew<Cursor>([NSCursor resizeUpDownCursor]);
+    ComPtr<Cursor> dragCopyCursor = comnew<Cursor>([NSCursor dragCopyCursor]);
+    ComPtr<Cursor> openHandCursor = comnew<Cursor>([NSCursor openHandCursor]);
+    ComPtr<Cursor> dragLinkCursor = comnew<Cursor>([NSCursor dragLinkCursor]);
+    ComPtr<Cursor> pointingHandCursor = comnew<Cursor>([NSCursor pointingHandCursor]);
+    ComPtr<Cursor> contextualMenuCursor = comnew<Cursor>([NSCursor contextualMenuCursor]);
+    ComPtr<Cursor> IBeamCursor = comnew<Cursor>([NSCursor IBeamCursor]);
+    ComPtr<Cursor> resizeLeftCursor = comnew<Cursor>([NSCursor resizeLeftCursor]);
+    ComPtr<Cursor> resizeRightCursor = comnew<Cursor>([NSCursor resizeRightCursor]);
+    ComPtr<Cursor> resizeWestEastCursor = comnew<Cursor>([NSCursor resizeLeftRightCursor]);
+    ComPtr<Cursor> operationNotAllowedCursor = comnew<Cursor>([NSCursor operationNotAllowedCursor]);
+    ComPtr<Cursor> noCursor = comnew<Cursor>([NSCursor arrowCursor], true);
 
-    std::map<AvnStandardCursorType, Cursor*> s_cursorMap =
+    std::map<AvnStandardCursorType, ComPtr<Cursor>> s_cursorMap =
     {
         { CursorArrow, arrowCursor },
         { CursorAppStarting, arrowCursor },
@@ -37,7 +37,7 @@ class CursorFactory : public ComSingleObject<IAvnCursorFactory, &IID_IAvnCursorF
         { CursorUpArrow, resizeUpCursor },
         { CursorBottomSize, resizeDownCursor },
         { CursorDragCopy, dragCopyCursor },
-        { CursorDragMove, dragCopyCursor },
+        { CursorDragMove, openHandCursor },
         { CursorDragLink, dragLinkCursor },
         { CursorHand, pointingHandCursor },
         { CursorHelp, contextualMenuCursor },
@@ -51,55 +51,35 @@ class CursorFactory : public ComSingleObject<IAvnCursorFactory, &IID_IAvnCursorF
 public:
     FORWARD_IUNKNOWN()
     
-    virtual HRESULT GetCursor (AvnStandardCursorType cursorType, IAvnCursor** retOut) override
+    virtual HRESULT GetCursor (AvnStandardCursorType cursorType, ComPtr<IAvnCursor>& retOut) override
     {
-        START_COM_CALL;
-        
-        @autoreleasepool
-        {
-            *retOut = s_cursorMap[cursorType];
-            
-            if(*retOut != nullptr)
-            {
-                (*retOut)->AddRef();
-            }
-                
-            return S_OK;
-        }
+        retOut = s_cursorMap[cursorType];
+        return S_OK;
     }
     
-    virtual HRESULT CreateCustomCursor (void* bitmapData, size_t length, AvnPixelSize hotPixel, IAvnCursor** retOut) override
+    virtual HRESULT CreateCustomCursor (void* bitmapData, size_t length, AvnSize size, AvnPoint hotSpot, ComPtr<IAvnCursor>& retOut) override
     {
-        START_COM_CALL;
-        
         @autoreleasepool
         {
-            if(bitmapData == nullptr || retOut == nullptr)
+            if(bitmapData == nullptr)
             {
                 return E_POINTER;
             }
-            
+
             NSData *imageData = [NSData dataWithBytes:bitmapData length:length];
             NSImage *image = [[NSImage alloc] initWithData:imageData];
-            
-            
-            NSPoint hotSpot;
-            hotSpot.x = hotPixel.Width;
-            hotSpot.y = hotPixel.Height;
-            
-            *retOut = new Cursor([[NSCursor new] initWithImage: image hotSpot: hotSpot]);
-            
-            (*retOut)->AddRef();
+
+            // Without this NSImage maps one pixel to one point, which upscales the cursor on Retina displays.
+            image.size = NSMakeSize(size.Width, size.Height);
+
+            retOut = comnew<Cursor>([[NSCursor alloc] initWithImage: image hotSpot: NSMakePoint(hotSpot.X, hotSpot.Y)]);
             
             return S_OK;
         }
     }
 };
 
-extern IAvnCursorFactory* CreateCursorFactory()
+extern ComPtr<IAvnCursorFactory> CreateCursorFactory()
 {
-    @autoreleasepool
-    {
-        return new CursorFactory();
-    }
+    return comnew<CursorFactory>();
 }

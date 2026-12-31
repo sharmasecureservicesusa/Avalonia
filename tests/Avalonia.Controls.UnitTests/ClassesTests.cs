@@ -1,10 +1,14 @@
 using System;
+using Avalonia.UnitTests;
 using Xunit;
 
 namespace Avalonia.Controls.UnitTests
 {
-    public class ClassesTests
+    public class ClassesTests : ScopedTestBase
     {
+        // Culture-sensitive comparisons ignore the soft hyphen, so they see this class as starting with ':'.
+        private const string SoftHyphenClass = "\u00AD:foo";
+
         [Fact]
         public void Duplicates_Should_Not_Be_Added()
         {
@@ -160,6 +164,36 @@ namespace Avalonia.Controls.UnitTests
         }
 
         [Fact]
+        public void Should_Be_Able_To_Add_Class_With_Soft_Hyphen_Before_Colon()
+        {
+            var target = new Classes();
+
+            target.Add(SoftHyphenClass);
+
+            Assert.Equal(new[] { SoftHyphenClass }, target);
+        }
+
+        [Fact]
+        public void Replace_Should_Replace_Class_With_Soft_Hyphen_Before_Colon()
+        {
+            var target = new Classes(SoftHyphenClass);
+
+            target.Replace(new[] { "foo" });
+
+            Assert.Equal(new[] { "foo" }, target);
+        }
+
+        [Fact]
+        public void Clear_Should_Remove_Class_With_Soft_Hyphen_Before_Colon()
+        {
+            var target = new Classes(SoftHyphenClass);
+
+            target.Clear();
+
+            Assert.Empty(target);
+        }
+
+        [Fact]
         public void RemoveAll_Should_Remove_Classes()
         {
             var target = new Classes("foo", "bar", "baz");
@@ -167,6 +201,37 @@ namespace Avalonia.Controls.UnitTests
             target.RemoveAll(new[] { "bar", "baz" });
 
             Assert.Equal(new[] { "foo" }, target);
+        }
+
+        [Fact]
+        public void Listeners_Can_Be_Added_By_Listener()
+        {
+            var classes = new Classes();
+            var listener1 = new ClassesChangedListener(() => { });
+            var listener2 = new ClassesChangedListener(() => classes.AddListener(listener1));
+
+            classes.AddListener(listener2);
+            classes.Add("bar");
+        }
+
+        [Fact]
+        public void Listeners_Can_Be_Removed_By_Listener()
+        {
+            var classes = new Classes();
+            var listener1 = new ClassesChangedListener(() => { });
+            var listener2 = new ClassesChangedListener(() => classes.RemoveListener(listener1));
+
+            classes.AddListener(listener1);
+            classes.AddListener(listener2);
+            classes.Add("bar");
+        }
+
+        private class ClassesChangedListener : IClassesChangedListener
+        {
+            private Action _action;
+
+            public ClassesChangedListener(Action action) => _action = action;
+            public void Changed() => _action();
         }
     }
 }

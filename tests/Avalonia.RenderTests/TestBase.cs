@@ -1,74 +1,29 @@
+using System;
 using System.IO;
 using System.Runtime.CompilerServices;
-using ImageMagick;
-using Avalonia.Controls;
-using Avalonia.Media.Imaging;
-using Avalonia.Rendering;
-
-using Xunit;
-using Avalonia.Platform;
 using System.Threading.Tasks;
-using System;
-using System.Threading;
+using Avalonia.Controls;
 using Avalonia.Media;
-using Avalonia.Threading;
-#if AVALONIA_SKIA
-using Avalonia.Skia;
-#else
-using Avalonia.Direct2D1;
-#endif
+using Xunit;
 
-#if AVALONIA_SKIA
 namespace Avalonia.Skia.RenderTests
-#else
-namespace Avalonia.Direct2D1.RenderTests
-#endif
 {
-    using Avalonia.Shared.PlatformSupport;
-
-    public class TestBase
+    public class TestBase : IDisposable
     {
-#if AVALONIA_SKIA
         private static string s_fontUri = "resm:Avalonia.Skia.RenderTests.Assets?assembly=Avalonia.Skia.RenderTests#Noto Mono";
-#else
-        private static string s_fontUri = "resm:Avalonia.Direct2D1.RenderTests.Assets?assembly=Avalonia.Direct2D1.RenderTests#Noto Mono";
-#endif
+
         public static FontFamily TestFontFamily = new FontFamily(s_fontUri);
 
-        private static readonly TestThreadingInterface threadingInterface =
-            new TestThreadingInterface();
-
-        private static readonly IAssetLoader assetLoader = new AssetLoader();
-
-        static TestBase()
-        {
-#if AVALONIA_SKIA
-            SkiaPlatform.Initialize();
-#else
-            Direct2D1Platform.Initialize();
-#endif
-            AvaloniaLocator.CurrentMutable
-                .Bind<IPlatformThreadingInterface>()
-                .ToConstant(threadingInterface);
-
-            AvaloniaLocator.CurrentMutable
-                .Bind<IAssetLoader>()
-                .ToConstant(assetLoader);
-        }
+        private const double AllowedError = 0.022;
 
         public TestBase(string outputPath)
         {
             outputPath = outputPath.Replace('\\', Path.DirectorySeparatorChar);
             var testPath = GetTestsDirectory();
             var testFiles = Path.Combine(testPath, "TestFiles");
-#if AVALONIA_SKIA
-            var platform = "Skia";
-#else
-            var platform = "Direct2D1";
-#endif
-            OutputPath = Path.Combine(testFiles, platform, outputPath);
+            OutputPath = Path.Combine(testFiles, "Skia", outputPath);
 
-            threadingInterface.MainThread = Thread.CurrentThread;
+            TestRenderHelper.BeginTest();
         }
 
         public string OutputPath
@@ -84,113 +39,73 @@ namespace Avalonia.Direct2D1.RenderTests
             }
 
             var immediatePath = Path.Combine(OutputPath, testName + ".immediate.out.png");
-            var deferredPath = Path.Combine(OutputPath, testName + ".deferred.out.png");
-            var factory = AvaloniaLocator.Current.GetService<IPlatformRenderInterface>();
-            var pixelSize = new PixelSize((int)target.Width, (int)target.Height);
-            var size = new Size(target.Width, target.Height);
-            var dpiVector = new Vector(dpi, dpi);
+            var compositedPath = Path.Combine(OutputPath, testName + ".composited.out.png");
+            var glesPath = Path.Combine(OutputPath, testName + ".composited.gles.out.png");
+            var vulkanPath = Path.Combine(OutputPath, testName + ".composited.vulkan.out.png");
+            await TestRenderHelper.RenderToFile(target, immediatePath, true, dpi);
+            await TestRenderHelper.RenderToFile(target, compositedPath, false, dpi);
+            if (MesaSoftwareRenderer.GlEnabled)
+                await TestRenderHelper.RenderCompositedToFile(target, glesPath, MesaSoftwareRenderer.Gl, dpi);
+            if (MesaSoftwareRenderer.VulkanEnabled)
+                await TestRenderHelper.RenderCompositedToFile(target, vulkanPath, MesaSoftwareRenderer.Vulkan, dpi);
+        }
 
-            using (RenderTargetBitmap bitmap = new RenderTargetBitmap(pixelSize, dpiVector))
+        /// <param name="testName">The base name of the compared images.</param>
+        /// <param name="skipImmediate">Skips the immediate renderer output comparison.</param>
+        /// <param name="skipCompositor">Skips all composited output comparisons.</param>
+        /// <param name="skipGpu">
+        /// Skips Mesa GPU output comparisons. For tests that render via a custom flow that only
+        /// produces the regular composited output.
+        /// </param>
+        /// <param name="gpuAllowedError">
+        /// Error tolerance override for Mesa GPU outputs, for tests with known minor
+        /// rasterization differences between GPU and CPU rendering.
+        /// </param>
+        protected void CompareImages([CallerMemberName] string testName = "",
+            bool skipImmediate = false, bool skipCompositor = false, bool skipGpu = false,
+            double? gpuAllowedError = null)
+        {
+            var expectedPath = Path.Combine(OutputPath, testName + ".expected.png");
+
+            using (var expected = TestRenderHelper.LoadImage(expectedPath))
             {
-                target.Measure(size);
-                target.Arrange(new Rect(size));
-                bitmap.Render(target);
-                bitmap.Save(immediatePath);
-            }
+                void Compare(string outputType, double allowedError)
+                {
+                    var actualPath = Path.Combine(OutputPath, testName + "." + outputType + ".out.png");
+                    using var actual = TestRenderHelper.LoadImage(actualPath);
+                    var error = TestRenderHelper.CompareImages(actual, expected);
+                    if (error > allowedError)
+                    {
+                        Assert.Fail(actualPath + ": Error = " + error);
+                    }
+                }
 
-            using (var rtb = factory.CreateRenderTargetBitmap(pixelSize, dpiVector))
-            using (var renderer = new DeferredRenderer(target, rtb))
-            {
-                target.Measure(size);
-                target.Arrange(new Rect(size));
-                renderer.UnitTestUpdateScene();
+                if (!skipImmediate)
+                    Compare("immediate", AllowedError);
 
-                // Do the deferred render on a background thread to expose any threading errors in
-                // the deferred rendering path.
-                await Task.Run((Action)renderer.UnitTestRender);
-
-                rtb.Save(deferredPath);
+                if (!skipCompositor)
+                {
+                    Compare("composited", AllowedError);
+                    if (!skipGpu)
+                    {
+                        if (MesaSoftwareRenderer.GlEnabled)
+                            Compare("composited.gles", gpuAllowedError ?? AllowedError);
+                        if (MesaSoftwareRenderer.VulkanEnabled)
+                            Compare("composited.vulkan", gpuAllowedError ?? AllowedError);
+                    }
+                }
             }
         }
 
-        protected void CompareImages([CallerMemberName] string testName = "")
+        protected void CompareImagesNoRenderer([CallerMemberName] string testName = "", string? expectedName = null)
         {
-            var expectedPath = Path.Combine(OutputPath, testName + ".expected.png");
-            var immediatePath = Path.Combine(OutputPath, testName + ".immediate.out.png");
-            var deferredPath = Path.Combine(OutputPath, testName + ".deferred.out.png");
-
-            using (var expected = new MagickImage(expectedPath))
-            using (var immediate = new MagickImage(immediatePath))
-            using (var deferred = new MagickImage(deferredPath))
-            {
-                double immediateError = expected.Compare(immediate, ErrorMetric.RootMeanSquared);
-                double deferredError = expected.Compare(deferred, ErrorMetric.RootMeanSquared);
-
-                if (immediateError > 0.022)
-                {
-                    Assert.True(false, immediatePath + ": Error = " + immediateError);
-                }
-
-                if (deferredError > 0.022)
-                {
-                    Assert.True(false, deferredPath + ": Error = " + deferredError);
-                }
-            }
-        }
-
-        protected void CompareImagesNoRenderer([CallerMemberName] string testName = "")
-        {
-            var expectedPath = Path.Combine(OutputPath, testName + ".expected.png");
+            var expectedPath = Path.Combine(OutputPath, (expectedName ?? testName) + ".expected.png");
             var actualPath = Path.Combine(OutputPath, testName + ".out.png");
-
-            using (var expected = new MagickImage(expectedPath))
-            using (var actual = new MagickImage(actualPath))
-            {
-                double immediateError = expected.Compare(actual, ErrorMetric.RootMeanSquared);
-
-                if (immediateError > 0.022)
-                {
-                    Assert.True(false, actualPath + ": Error = " + immediateError);
-                }
-            }
+            TestRenderHelper.AssertCompareImages(actualPath, expectedPath);
         }
+        
+        private static string GetTestsDirectory() => TestRenderHelper.GetTestsDirectory();
 
-        private string GetTestsDirectory()
-        {
-            var path = Directory.GetCurrentDirectory();
-
-            while (path.Length > 0 && Path.GetFileName(path) != "tests")
-            {
-                path = Path.GetDirectoryName(path);
-            }
-
-            return path;
-        }
-
-        private class TestThreadingInterface : IPlatformThreadingInterface
-        {
-            public bool CurrentThreadIsLoopThread => MainThread.ManagedThreadId == Thread.CurrentThread.ManagedThreadId;
-
-            public Thread MainThread { get; set; }
-
-#pragma warning disable 67
-            public event Action<DispatcherPriority?> Signaled;
-#pragma warning restore 67
-
-            public void RunLoop(CancellationToken cancellationToken)
-            {
-                throw new NotImplementedException();
-            }
-
-            public void Signal(DispatcherPriority prio)
-            {
-                // No-op
-            }
-
-            public IDisposable StartTimer(DispatcherPriority priority, TimeSpan interval, Action tick)
-            {
-                throw new NotImplementedException();
-            }
-        }
+        public void Dispose() => TestRenderHelper.EndTest();
     }
 }

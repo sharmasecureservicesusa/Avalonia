@@ -5,40 +5,48 @@ using System.Linq;
 using System.Threading;
 using Avalonia.Media;
 using Avalonia.Platform;
-using Avalonia.Rendering;
-using Avalonia.Rendering.SceneGraph;
 using Avalonia.Rendering.Utilities;
+using Avalonia.Skia.Helpers;
 using Avalonia.Utilities;
-using Avalonia.Visuals.Media.Imaging;
 using SkiaSharp;
+using ISceneBrush = Avalonia.Media.ISceneBrush;
 
 namespace Avalonia.Skia
 {
     /// <summary>
     /// Skia based drawing context.
     /// </summary>
-    internal class DrawingContextImpl : IDrawingContextImpl, ISkiaDrawingContextImpl, IDrawingContextWithAcrylicLikeSupport
+    internal partial class DrawingContextImpl : IDrawingContextImpl,
+        IDrawingContextWithAcrylicLikeSupport,
+        IDrawingContextImplWithEffects,
+        IDrawingContextImplWithBackdropSupport
     {
-        private IDisposable[] _disposables;
-        private readonly Vector _dpi;
-        private readonly Stack<PaintWrapper> _maskStack = new Stack<PaintWrapper>();
-        private readonly Stack<double> _opacityStack = new Stack<double>();
-        private readonly Stack<BitmapBlendingMode> _blendingModeStack = new Stack<BitmapBlendingMode>();
+        private IDisposable?[]? _disposables;
+        // TODO: Get rid of this value, it's currently used to calculate intermediate sizes for tile brushes
+        // but does so ignoring the current transform
+        private readonly Vector _intermediateSurfaceDpi;
+        private readonly Stack<(SKMatrix matrix, PaintWrapper paint)> _maskStack = new();
+        private readonly Stack<double> _opacityStack = new();
+        private readonly Stack<RenderOptions> _renderOptionsStack = new();
+        private readonly Stack<TextOptions> _textOptionsStack = new();
         private readonly Matrix? _postTransform;
-        private readonly IVisualBrushRenderer _visualBrushRenderer;
         private double _currentOpacity = 1.0f;
-        private BitmapBlendingMode _currentBlendingMode = BitmapBlendingMode.SourceOver;
-        private readonly bool _canTextUseLcdRendering;
-        private Matrix _currentTransform;
+        private readonly bool _disableSubpixelTextRendering;
+        private Matrix? _currentTransform;
         private bool _disposed;
-        private GRContext _grContext;
-        public GRContext GrContext => _grContext;
-        private ISkiaGpu _gpu;
-        private readonly SKPaint _strokePaint = new SKPaint();
-        private readonly SKPaint _fillPaint = new SKPaint();
-        private readonly SKPaint _boxShadowPaint = new SKPaint();
-        private static SKShader s_acrylicNoiseShader;
-        private readonly ISkiaGpuRenderSession _session; 
+        private GRContext? _grContext;
+        public GRContext? GrContext => _grContext;
+        private readonly ISkiaGpu? _gpu;
+        private readonly SKPaint _strokePaint = SKPaintCache.Shared.Get();
+        private readonly SKPaint _fillPaint = SKPaintCache.Shared.Get();
+        private readonly SKPaint _boxShadowPaint = SKPaintCache.Shared.Get();
+        private static SKShader? s_acrylicNoiseShader;
+        private readonly ISkiaGpuRenderSession? _session;
+        private bool _leased;
+        private bool _useOpacitySaveLayer;
+        // Number of open intermediate layers (effect, opacity mask, PushLayer, opacity). Plain clip and
+        // transform saves are not counted. See IsBackdropSamplingSafe.
+        private int _intermediateLayerDepth;
 
         /// <summary>
         /// Context create info.
@@ -48,192 +56,306 @@ namespace Avalonia.Skia
             /// <summary>
             /// Canvas to draw to.
             /// </summary>
-            public SKCanvas Canvas;
+            public SKCanvas? Canvas;
 
             /// <summary>
             /// Surface to draw to.
             /// </summary>
-            public SKSurface Surface;
+            public SKSurface? Surface;
 
             /// <summary>
-            /// Dpi of drawings.
+            /// Makes DPI to be applied as a hidden matrix transform
+            /// </summary>
+            public bool ScaleDrawingToDpi;
+            
+            /// <summary>
+            /// Dpi for intermediate surfaces
             /// </summary>
             public Vector Dpi;
 
             /// <summary>
-            /// Visual brush renderer.
+            /// Render text without subpixel antialiasing.
             /// </summary>
-            public IVisualBrushRenderer VisualBrushRenderer;
-
-            /// <summary>
-            /// Render text without Lcd rendering.
-            /// </summary>
-            public bool DisableTextLcdRendering;
+            public bool DisableSubpixelTextRendering;
 
             /// <summary>
             /// GPU-accelerated context (optional)
             /// </summary>
-            public GRContext GrContext;
+            public GRContext? GrContext;
 
             /// <summary>
             /// Skia GPU provider context (optional)
             /// </summary>
-            public ISkiaGpu Gpu;
+            public ISkiaGpu? Gpu;
 
-            public ISkiaGpuRenderSession CurrentSession;
+            public ISkiaGpuRenderSession? CurrentSession;
         }
 
+        private class SkiaLeaseFeature : ISkiaSharpApiLeaseFeature
+        {
+            private readonly DrawingContextImpl _context;
+
+            public SkiaLeaseFeature(DrawingContextImpl context)
+            {
+                _context = context;
+            }
+
+            public ISkiaSharpApiLease Lease()
+            {
+                _context.CheckLease();
+                return new ApiLease(_context);
+            }
+
+            private class ApiLease : ISkiaSharpApiLease
+            {
+                private readonly DrawingContextImpl _context;
+                private readonly SKMatrix _revertTransform;
+                private bool _isDisposed;
+                private bool _leased;
+
+                public ApiLease(DrawingContextImpl context)
+                {
+                    _revertTransform = context.Canvas.TotalMatrix;
+                    _context = context;
+                    _context._leased = true;
+                }
+
+                void CheckLease()
+                {
+                    if (_leased)
+                        throw new InvalidOperationException("The underlying graphics API is currently leased");
+                }
+
+                T CheckLease<T>(T rv)
+                {
+                    CheckLease();
+                    return rv;
+                }
+
+                public SKCanvas SkCanvas => CheckLease(_context.Canvas);
+                // GrContext is accessible during the lease since one might want to wrap native resources
+                // Into Skia ones
+                public GRContext? GrContext => _context.GrContext;
+                public SKSurface? SkSurface => CheckLease(_context.Surface);
+                public double CurrentOpacity => CheckLease(_context._currentOpacity);
+
+
+                public void Dispose()
+                {
+                    if (!_isDisposed)
+                    {
+                        _context.Canvas.SetMatrix(_revertTransform);
+                        _context._leased = false;
+                        _isDisposed = true;
+                    }
+                }
+
+                class PlatformApiLease : ISkiaSharpPlatformGraphicsApiLease
+                {
+                    private readonly ApiLease _parent;
+
+                    public PlatformApiLease(ApiLease parent, IPlatformGraphicsContext context)
+                    {
+                        _parent = parent;
+                        _parent.GrContext?.Flush();
+                        Context = context;
+                        _parent._leased = true;
+                    }
+                    
+                    public void Dispose()
+                    {
+                        _parent._leased = false;
+                        _parent.GrContext?.ResetContext();
+                    }
+
+                    public IPlatformGraphicsContext Context { get; }
+                }
+                
+                public ISkiaSharpPlatformGraphicsApiLease? TryLeasePlatformGraphicsApi()
+                {
+                    CheckLease();
+                    if (_context._gpu?.PlatformGraphicsContext is { } context)
+                        return new PlatformApiLease(this, context);
+                    return null;
+                }
+            }
+        }
+        
         /// <summary>
         /// Create new drawing context.
         /// </summary>
         /// <param name="createInfo">Create info.</param>
         /// <param name="disposables">Array of elements to dispose after drawing has finished.</param>
-        public DrawingContextImpl(CreateInfo createInfo, params IDisposable[] disposables)
+        public DrawingContextImpl(CreateInfo createInfo, params IDisposable?[]? disposables)
         {
-            _dpi = createInfo.Dpi;
-            _visualBrushRenderer = createInfo.VisualBrushRenderer;
+            Canvas = createInfo.Canvas ?? createInfo.Surface?.Canvas
+                ?? throw new ArgumentException("Invalid create info - no Canvas provided", nameof(createInfo));
+
+            _intermediateSurfaceDpi = createInfo.Dpi;
             _disposables = disposables;
-            _canTextUseLcdRendering = !createInfo.DisableTextLcdRendering;
+            _disableSubpixelTextRendering = createInfo.DisableSubpixelTextRendering;
             _grContext = createInfo.GrContext;
             _gpu = createInfo.Gpu;
             if (_grContext != null)
                 Monitor.Enter(_grContext);
             Surface = createInfo.Surface;
-            Canvas = createInfo.Canvas ?? createInfo.Surface?.Canvas;
 
             _session = createInfo.CurrentSession;
 
-            if (Canvas == null)
-            {
-                throw new ArgumentException("Invalid create info - no Canvas provided", nameof(createInfo));
-            }
-
-            if (!_dpi.NearlyEquals(SkiaPlatform.DefaultDpi))
+            
+            if (createInfo.ScaleDrawingToDpi && !createInfo.Dpi.NearlyEquals(SkiaPlatform.DefaultDpi))
             {
                 _postTransform =
-                    Matrix.CreateScale(_dpi.X / SkiaPlatform.DefaultDpi.X, _dpi.Y / SkiaPlatform.DefaultDpi.Y);
+                    Matrix.CreateScale(createInfo.Dpi.X / SkiaPlatform.DefaultDpi.X,
+                        createInfo.Dpi.Y / SkiaPlatform.DefaultDpi.Y);
             }
 
             Transform = Matrix.Identity;
+
+            var options = AvaloniaLocator.Current.GetService<SkiaOptions>();
+
+            if(options != null)
+            {
+                _useOpacitySaveLayer = options.UseOpacitySaveLayer;
+            }
         }
         
         /// <summary>
         /// Skia canvas.
         /// </summary>
         public SKCanvas Canvas { get; }
-        public SKSurface Surface { get; }
+        public SKSurface? Surface { get; }
 
-        SKCanvas ISkiaDrawingContextImpl.SkCanvas => Canvas;
-        SKSurface ISkiaDrawingContextImpl.SkSurface => Surface;
-        GRContext ISkiaDrawingContextImpl.GrContext => _grContext;
+        public RenderOptions RenderOptions { get; set; }
+        public TextOptions TextOptions { get; set; }
 
+        private void CheckLease()
+        {
+            if (_leased)
+                throw new InvalidOperationException("The underlying graphics API is currently leased");
+        }
+        
         /// <inheritdoc />
         public void Clear(Color color)
         {
+            CheckLease();
             Canvas.Clear(color.ToSKColor());
         }
 
         /// <inheritdoc />
-        public void DrawBitmap(IRef<IBitmapImpl> source, double opacity, Rect sourceRect, Rect destRect, BitmapInterpolationMode bitmapInterpolationMode)
+        public void DrawBitmap(IBitmapImpl source, double opacity, Rect sourceRect, Rect destRect)
         {
-            var drawableImage = (IDrawableBitmapImpl)source.Item;
+            CheckLease();
+            var drawableImage = (IDrawableBitmapImpl)source;
             var s = sourceRect.ToSKRect();
             var d = destRect.ToSKRect();
+            var isUpscaling = d.Width > s.Width || d.Height > s.Height;
 
-            using (var paint =
-                new SKPaint
-                {
-                    Color = new SKColor(255, 255, 255, (byte)(255 * opacity * _currentOpacity))
-                })
-            {
-                paint.FilterQuality = bitmapInterpolationMode.ToSKFilterQuality();
-                paint.BlendMode = _currentBlendingMode.ToSKBlendMode();
+            var paint = SKPaintCache.Shared.Get();
+            var samplingOptions = RenderOptions.BitmapInterpolationMode.ToSKSamplingOptions(isUpscaling);
 
-                drawableImage.Draw(this, s, d, paint);
-            }
+            paint.Color = new SKColor(255, 255, 255, (byte)(255 * opacity * _currentOpacity));
+            paint.BlendMode = RenderOptions.BitmapBlendingMode.ToSKBlendMode();
+            paint.IsAntialias = RenderOptions.EdgeMode != EdgeMode.Aliased;
+
+            drawableImage.Draw(this, s, d, samplingOptions, paint);
+            SKPaintCache.Shared.ReturnReset(paint);
         }
 
         /// <inheritdoc />
-        public void DrawBitmap(IRef<IBitmapImpl> source, IBrush opacityMask, Rect opacityMaskRect, Rect destRect)
+        public void DrawBitmap(IBitmapImpl source, IBrush opacityMask, Rect opacityMaskRect, Rect destRect)
         {
+            CheckLease();
             PushOpacityMask(opacityMask, opacityMaskRect);
-            DrawBitmap(source, 1, new Rect(0, 0, source.Item.PixelSize.Width, source.Item.PixelSize.Height), destRect, BitmapInterpolationMode.Default);
+            DrawBitmap(source, 1, new Rect(0, 0, source.PixelSize.Width, source.PixelSize.Height), destRect);
             PopOpacityMask();
         }
 
         /// <inheritdoc />
-        public void DrawLine(IPen pen, Point p1, Point p2)
+        public void DrawLine(IPen? pen, Point p1, Point p2)
         {
-            using (var paint = CreatePaint(_strokePaint, pen, new Rect(p1, p2).Normalize()))
+            CheckLease();
+
+            if (pen is not null
+                && TryCreatePaint(_strokePaint, pen, new Rect(p1, p2).Normalize()) is { } stroke)
             {
-                if (paint.Paint is object)
+                using (stroke)
                 {
-                    Canvas.DrawLine((float)p1.X, (float)p1.Y, (float)p2.X, (float)p2.Y, paint.Paint);
+                    Canvas.DrawLine((float)p1.X, (float)p1.Y, (float)p2.X, (float)p2.Y, stroke.Paint);
                 }
             }
         }
 
         /// <inheritdoc />
-        public void DrawGeometry(IBrush brush, IPen pen, IGeometryImpl geometry)
+        public void DrawGeometry(IBrush? brush, IPen? pen, IGeometryImpl geometry)
         {
+            CheckLease();
             var impl = (GeometryImpl) geometry;
             var rect = geometry.Bounds;
 
-            using (var fill = brush != null ? CreatePaint(_fillPaint, brush, rect) : default(PaintWrapper))
-            using (var stroke = pen?.Brush != null ? CreatePaint(_strokePaint, pen, rect) : default(PaintWrapper))
+            if (brush is not null && impl.FillPath != null)
             {
-                if (fill.Paint != null)
+                using (var fill = CreatePaint(_fillPaint, brush, rect))
                 {
-                    Canvas.DrawPath(impl.EffectivePath, fill.Paint);
+                    Canvas.DrawPath(impl.FillPath, fill.Paint);
                 }
+            }
 
-                if (stroke.Paint != null)
+            if (pen is not null
+                && impl.StrokePath != null
+                && TryCreatePaint(_strokePaint, pen, rect.Inflate(new Thickness(pen.Thickness / 2))) is { } stroke)
+            {
+                using (stroke)
                 {
-                    Canvas.DrawPath(impl.EffectivePath, stroke.Paint);
+                    Canvas.DrawPath(impl.StrokePath, stroke.Paint);
                 }
             }
         }
 
-        struct BoxShadowFilter : IDisposable
+        private static float SkBlurRadiusToSigma(double radius) {
+            if (radius <= 0)
+                return 0.0f;
+            return 0.288675f * (float)radius + 0.5f;
+        }
+        
+        private struct BoxShadowFilter : IDisposable
         {
-            public SKPaint Paint;
-            private SKImageFilter _filter;
-            public SKClipOperation ClipOperation;
+            public readonly SKPaint Paint;
+            private readonly SKImageFilter? _filter;
+            public readonly SKClipOperation ClipOperation;
 
-            static float SkBlurRadiusToSigma(double radius) {
-                if (radius <= 0)
-                    return 0.0f;
-                return 0.288675f * (float)radius + 0.5f;
+            private BoxShadowFilter(SKPaint paint, SKImageFilter? filter, SKClipOperation clipOperation)
+            {
+                Paint = paint;
+                _filter = filter;
+                ClipOperation = clipOperation;
             }
+
             public static BoxShadowFilter Create(SKPaint paint, BoxShadow shadow, double opacity)
             {
                 var ac = shadow.Color;
 
-                SKImageFilter filter = null;
-                filter = SKImageFilter.CreateBlur(SkBlurRadiusToSigma(shadow.Blur), SkBlurRadiusToSigma(shadow.Blur));
+                var filter = SKImageFilter.CreateBlur(SkBlurRadiusToSigma(shadow.Blur), SkBlurRadiusToSigma(shadow.Blur));
                 var color = new SKColor(ac.R, ac.G, ac.B, (byte)(ac.A * opacity));
 
                 paint.Reset();
                 paint.IsAntialias = true;
                 paint.Color = color;
                 paint.ImageFilter = filter;
-                
-                return new BoxShadowFilter
-                {
-                    Paint = paint, _filter = filter,
-                    ClipOperation = shadow.IsInset ? SKClipOperation.Intersect : SKClipOperation.Difference
-                };
+
+                var clipOperation = shadow.IsInset ? SKClipOperation.Intersect : SKClipOperation.Difference;
+
+                return new BoxShadowFilter(paint, filter, clipOperation);
             }
 
             public void Dispose()
             {
-                Paint.Reset();
-                Paint = null;
+                Paint?.Reset();
                 _filter?.Dispose();
             }
         }
 
-        SKRect AreaCastingShadowInHole(
+        private static SKRect AreaCastingShadowInHole(
             SKRect hole_rect,
             float shadow_blur,
             float shadow_spread,
@@ -254,31 +376,36 @@ namespace Avalonia.Skia
         }
 
         /// <inheritdoc />
-        public void DrawRectangle(IExperimentalAcrylicMaterial material, RoundedRect rect)
+        public void DrawRectangle(IExperimentalAcrylicMaterial? material, RoundedRect rect)
         {
             if (rect.Rect.Height <= 0 || rect.Rect.Width <= 0)
                 return;
+            CheckLease();
             
             var rc = rect.Rect.ToSKRect();
-            var isRounded = rect.IsRounded;
-            var needRoundRect = rect.IsRounded;
-            using var skRoundRect = needRoundRect ? new SKRoundRect() : null;
+            SKRoundRect? skRoundRect = null;
 
-            if (needRoundRect)
+            if (rect.IsRounded)
+            {
+                skRoundRect = SKRoundRectCache.Shared.Get();
                 skRoundRect.SetRectRadii(rc,
                     new[]
                     {
-                        rect.RadiiTopLeft.ToSKPoint(), rect.RadiiTopRight.ToSKPoint(),
-                        rect.RadiiBottomRight.ToSKPoint(), rect.RadiiBottomLeft.ToSKPoint(),
+                        rect.RadiiTopLeft.ToSKPoint(),
+                        rect.RadiiTopRight.ToSKPoint(),
+                        rect.RadiiBottomRight.ToSKPoint(),
+                        rect.RadiiBottomLeft.ToSKPoint(),
                     });
+            }
 
             if (material != null)
             {
                 using (var paint = CreateAcrylicPaint(_fillPaint, material))
                 {
-                    if (isRounded)
+                    if (skRoundRect is not null)
                     {
                         Canvas.DrawRoundRect(skRoundRect, paint.Paint);
+                        SKRoundRectCache.Shared.Return(skRoundRect);
                     }
                     else
                     {
@@ -290,10 +417,11 @@ namespace Avalonia.Skia
         }
 
         /// <inheritdoc />
-        public void DrawRectangle(IBrush brush, IPen pen, RoundedRect rect, BoxShadows boxShadows = default)
+        public void DrawRectangle(IBrush? brush, IPen? pen, RoundedRect rect, BoxShadows boxShadows = default)
         {
             if (rect.Rect.Height <= 0 || rect.Rect.Width <= 0)
                 return;
+            CheckLease();
             // Arbitrary chosen values
             // On OSX Skia breaks OpenGL context when asked to draw, e. g. (0, 0, 623, 6666600) rect
             if (rect.Rect.Height > 8192 || rect.Rect.Width > 8192)
@@ -302,18 +430,15 @@ namespace Avalonia.Skia
             var rc = rect.Rect.ToSKRect();
             var isRounded = rect.IsRounded;
             var needRoundRect = rect.IsRounded || (boxShadows.HasInsetShadows);
-            using var skRoundRect = needRoundRect ? new SKRoundRect() : null;
+            SKRoundRect? skRoundRect = null;
             if (needRoundRect)
-                skRoundRect.SetRectRadii(rc,
-                    new[]
-                    {
-                        rect.RadiiTopLeft.ToSKPoint(), rect.RadiiTopRight.ToSKPoint(),
-                        rect.RadiiBottomRight.ToSKPoint(), rect.RadiiBottomLeft.ToSKPoint(),
-                    });
+            {
+                skRoundRect = SKRoundRectCache.Shared.GetAndSetRadii(rc, rect);
+            }
 
             foreach (var boxShadow in boxShadows)
             {
-                if (!boxShadow.IsEmpty && !boxShadow.IsInset)
+                if (boxShadow != default && !boxShadow.IsInset)
                 {
                     using (var shadow = BoxShadowFilter.Create(_boxShadowPaint, boxShadow, _currentOpacity))
                     {
@@ -324,7 +449,7 @@ namespace Avalonia.Skia
                         Canvas.Save();
                         if (isRounded)
                         {
-                            using var shadowRect = new SKRoundRect(skRoundRect);
+                            var shadowRect = SKRoundRectCache.Shared.GetAndSetRadii(skRoundRect!.Rect, skRoundRect.Radii);
                             if (spread != 0)
                                 shadowRect.Inflate(spread, spread);
                             Canvas.ClipRoundRect(skRoundRect,
@@ -334,6 +459,7 @@ namespace Avalonia.Skia
                             Transform = oldTransform * Matrix.CreateTranslation(boxShadow.OffsetX, boxShadow.OffsetY);
                             Canvas.DrawRoundRect(shadowRect, shadow.Paint);
                             Transform = oldTransform;
+                            SKRoundRectCache.Shared.Return(shadowRect);
                         }
                         else
                         {
@@ -347,29 +473,29 @@ namespace Avalonia.Skia
                             Transform = oldTransform;
                         }
 
-                        Canvas.Restore();
+                        RestoreCanvas();
                     }
                 }
             }
 
             if (brush != null)
             {
-                using (var paint = CreatePaint(_fillPaint, brush, rect.Rect))
+                using (var fill = CreatePaint(_fillPaint, brush, rect.Rect))
                 {
                     if (isRounded)
                     {
-                        Canvas.DrawRoundRect(skRoundRect, paint.Paint);
+                        Canvas.DrawRoundRect(skRoundRect, fill.Paint);
                     }
                     else
                     {
-                        Canvas.DrawRect(rc, paint.Paint);
+                        Canvas.DrawRect(rc, fill.Paint);
                     }
                 }
             }
 
             foreach (var boxShadow in boxShadows)
             {
-                if (!boxShadow.IsEmpty && boxShadow.IsInset)
+                if (boxShadow != default && boxShadow.IsInset)
                 {
                     using (var shadow = BoxShadowFilter.Create(_boxShadowPaint, boxShadow, _currentOpacity))
                     {
@@ -379,7 +505,7 @@ namespace Avalonia.Skia
                         var outerRect = AreaCastingShadowInHole(rc, (float)boxShadow.Blur, spread, offsetX, offsetY);
 
                         Canvas.Save();
-                        using var shadowRect = new SKRoundRect(skRoundRect);
+                        var shadowRect = SKRoundRectCache.Shared.GetAndSetRadii(skRoundRect!.Rect, skRoundRect.Radii);
                         if (spread != 0)
                             shadowRect.Deflate(spread, spread);
                         Canvas.ClipRoundRect(skRoundRect,
@@ -390,90 +516,281 @@ namespace Avalonia.Skia
                         using (var outerRRect = new SKRoundRect(outerRect))
                             Canvas.DrawRoundRectDifference(outerRRect, shadowRect, shadow.Paint);
                         Transform = oldTransform;
-                        Canvas.Restore();
+                        RestoreCanvas();
+                        SKRoundRectCache.Shared.Return(shadowRect);
                     }
                 }
             }
 
-            if (pen?.Brush != null)
+            if (pen is not null
+                && TryCreatePaint(_strokePaint, pen, rect.Rect.Inflate(new Thickness(pen.Thickness / 2))) is { } stroke)
             {
-                using (var paint = CreatePaint(_strokePaint, pen, rect.Rect))
+                using (stroke)
                 {
-                    if (paint.Paint is object)
+                    if (isRounded)
                     {
-                        if (isRounded)
-                        {
-                            Canvas.DrawRoundRect(skRoundRect, paint.Paint);
-                        }
-                        else
-                        {
-                            Canvas.DrawRect(rc, paint.Paint);
-                        }
+                        Canvas.DrawRoundRect(skRoundRect, stroke.Paint);
                     }
+                    else
+                    {
+                        Canvas.DrawRect(rc, stroke.Paint);
+                    }
+                }
+            }
+
+            if (skRoundRect is not null)
+                SKRoundRectCache.Shared.Return(skRoundRect);
+        }
+
+        /// <inheritdoc />
+        public void DrawRegion(IBrush? brush, IPen? pen, IPlatformRenderInterfaceRegion region)
+        {
+            var r = (SkiaRegionImpl)region;
+            if(r.IsEmpty)
+                return;
+            CheckLease();
+            
+            if (brush != null)
+            {
+                using (var fill = CreatePaint(_fillPaint, brush, r.Bounds.ToRectUnscaled()))
+                {
+                    Canvas.DrawRegion(r.Region, fill.Paint);
+                }
+            }
+
+            if (pen is not null
+                && TryCreatePaint(_strokePaint, pen, r.Bounds.ToRectUnscaled().Inflate(new Thickness(pen.Thickness / 2))) is { } stroke)
+            {
+                using (stroke)
+                {
+                    Canvas.DrawRegion(r.Region, stroke.Paint);
                 }
             }
         }
 
         /// <inheritdoc />
-        public void DrawText(IBrush foreground, Point origin, IFormattedTextImpl text)
+        public void DrawEllipse(IBrush? brush, IPen? pen, Rect rect)
         {
-            using (var paint = CreatePaint(_fillPaint, foreground, text.Bounds))
+            if (rect.Height <= 0 || rect.Width <= 0)
+                return;
+            CheckLease();
+            
+            var rc = rect.ToSKRect();
+
+            if (brush != null)
             {
-                var textImpl = (FormattedTextImpl) text;
-                textImpl.Draw(this, Canvas, origin.ToSKPoint(), paint, _canTextUseLcdRendering);
+                using (var fill = CreatePaint(_fillPaint, brush, rect))
+                {
+                    Canvas.DrawOval(rc, fill.Paint);
+                }
+            }
+
+            if (pen is not null
+                && TryCreatePaint(_strokePaint, pen, rect.Inflate(new Thickness(pen.Thickness / 2))) is { } stroke)
+            {
+                using (stroke)
+                {
+                    Canvas.DrawOval(rc, stroke.Paint);
+                }
             }
         }
-
+       
         /// <inheritdoc />
-        public void DrawGlyphRun(IBrush foreground, GlyphRun glyphRun)
+        public void DrawGlyphRun(IBrush? foreground, IGlyphRunImpl glyphRun)
         {
-            using (var paintWrapper = CreatePaint(_fillPaint, foreground, new Rect(glyphRun.Size)))
+            CheckLease();
+
+            if (foreground is null)
             {
-                var glyphRunImpl = (GlyphRunImpl)glyphRun.GlyphRunImpl;
+                return;
+            }
 
-                ConfigureTextRendering(paintWrapper);
+            using (var paintWrapper = CreatePaint(_fillPaint, foreground, glyphRun.Bounds))
+            {
+                var glyphRunImpl = (GlyphRunImpl)glyphRun;
 
-                Canvas.DrawText(glyphRunImpl.TextBlob, (float)glyphRun.BaselineOrigin.X,
+                // Determine effective TextOptions for text rendering. Start with current pushed TextOptions.
+                var effectiveTextOptions = TextOptions;
+
+                // If subpixel rendering is disabled globally, map subpixel modes to grayscale.
+                if (_disableSubpixelTextRendering)
+                {
+                    var mode = effectiveTextOptions.TextRenderingMode;
+
+                    if (mode == TextRenderingMode.SubpixelAntialias ||
+                        (mode == TextRenderingMode.Unspecified && (RenderOptions.EdgeMode == EdgeMode.Antialias || RenderOptions.EdgeMode == EdgeMode.Unspecified)))
+                    {
+                        effectiveTextOptions = effectiveTextOptions with { TextRenderingMode = TextRenderingMode.Antialias };
+                    }
+                }
+
+                var renderOptions = RenderOptions;
+
+                // If TextRenderingMode is unspecified in TextOptions, use the one from RenderOptions.
+#pragma warning disable CS0618
+                if (effectiveTextOptions.TextRenderingMode == TextRenderingMode.Unspecified && renderOptions.TextRenderingMode != TextRenderingMode.Unspecified)
+                {
+                    effectiveTextOptions = effectiveTextOptions with { TextRenderingMode = renderOptions.TextRenderingMode };
+                }
+#pragma warning restore CS0618
+
+                var textBlob = glyphRunImpl.GetTextBlob(effectiveTextOptions, RenderOptions);
+
+                Canvas.DrawText(textBlob, (float)glyphRun.BaselineOrigin.X,
                     (float)glyphRun.BaselineOrigin.Y, paintWrapper.Paint);
             }
         }
 
         /// <inheritdoc />
-        public IDrawingContextLayerImpl CreateLayer(Size size)
+        public IDrawingContextLayerImpl CreateLayer(PixelSize size)
         {
-            return CreateRenderTarget(size, true);
+            CheckLease();
+            return CreateRenderTarget(size, true, false);
         }
 
         /// <inheritdoc />
         public void PushClip(Rect clip)
         {
+            CheckLease();
             Canvas.Save();
             Canvas.ClipRect(clip.ToSKRect());
         }
 
         public void PushClip(RoundedRect clip)
         {
+            CheckLease();
             Canvas.Save();
-            Canvas.ClipRoundRect(clip.ToSKRoundRect());
+
+            // Get the rounded rectangle
+            var rc = clip.Rect.ToSKRect();
+
+            // Get a round rect from the cache.
+            var roundRect = SKRoundRectCache.Shared.Get();
+
+            Span<SKPoint> radii = stackalloc SKPoint[4]
+            {
+                clip.RadiiTopLeft.ToSKPoint(), clip.RadiiTopRight.ToSKPoint(),
+                clip.RadiiBottomRight.ToSKPoint(), clip.RadiiBottomLeft.ToSKPoint(),
+            };
+            roundRect.SetRectRadii(rc, radii);
+
+            Canvas.ClipRoundRect(roundRect, antialias:true);
+
+            // Should not need to reset as SetRectRadii overrides the values.
+            SKRoundRectCache.Shared.Return(roundRect);
         }
 
+        public void PushClip(IPlatformRenderInterfaceRegion region)
+        {
+            var r = ((SkiaRegionImpl)region).Region;
+            CheckLease();
+            Canvas.Save();
+            Canvas.ClipRegion(r);
+        }
+
+        private void RestoreCanvas()
+        {
+            _currentTransform = null;
+            Canvas.Restore();
+        }
+        
         /// <inheritdoc />
         public void PopClip()
         {
-            Canvas.Restore();
+            CheckLease();
+            RestoreCanvas();
+        }
+
+        public void PushLayer(Rect bounds)
+        {
+            CheckLease();
+            Canvas.SaveLayer(bounds.ToSKRect(), null!);
+            _intermediateLayerDepth++;
+        }
+
+        public void PopLayer()
+        {
+            CheckLease();
+            RestoreCanvas();
+            _intermediateLayerDepth--;
         }
 
         /// <inheritdoc />
-        public void PushOpacity(double opacity)
+        public void PushOpacity(double opacity, Rect? bounds)
         {
+            CheckLease();
+
             _opacityStack.Push(_currentOpacity);
-            _currentOpacity *= opacity;
+
+            var useOpacitySaveLayer = _useOpacitySaveLayer || RenderOptions.RequiresFullOpacityHandling == true;
+
+            if (useOpacitySaveLayer)
+            {
+                opacity = _currentOpacity * opacity; //Take current multiplied opacity
+
+                _currentOpacity = 1; //Opacity is applied via layering
+
+                if (bounds.HasValue)
+                {
+                    var rect = bounds.Value.ToSKRect();
+                    Canvas.SaveLayer(rect, new SKPaint { ColorF = new SKColorF(0, 0, 0, (float)opacity) });
+                }
+                else
+                {
+                    Canvas.SaveLayer(new SKPaint { ColorF = new SKColorF(0, 0, 0, (float)opacity) });
+                }
+
+                _intermediateLayerDepth++;
+            }
+            else
+            {
+                _currentOpacity *= opacity;
+            }
         }
 
         /// <inheritdoc />
         public void PopOpacity()
         {
+            CheckLease();
+
+            var useOpacitySaveLayer = _useOpacitySaveLayer || RenderOptions.RequiresFullOpacityHandling == true;
+
+            if (useOpacitySaveLayer)
+            {
+                RestoreCanvas();
+                _intermediateLayerDepth--;
+            }
+
             _currentOpacity = _opacityStack.Pop();
+        }
+
+        /// <inheritdoc />
+        public void PushRenderOptions(RenderOptions renderOptions)
+        {
+            CheckLease();
+
+            _renderOptionsStack.Push(RenderOptions);
+
+            RenderOptions = RenderOptions.MergeWith(renderOptions);
+        }
+
+        public void PushTextOptions(TextOptions textOptions)
+        {
+            CheckLease();
+
+            _textOptionsStack.Push(TextOptions);
+
+            TextOptions = TextOptions.MergeWith(textOptions);
+        }
+
+        public void PopRenderOptions()
+        {
+            RenderOptions = _renderOptionsStack.Pop();
+        }
+
+        public void PopTextOptions()
+        {
+            TextOptions = _textOptionsStack.Pop();
         }
 
         /// <inheritdoc />
@@ -481,8 +798,14 @@ namespace Avalonia.Skia
         {
             if(_disposed)
                 return;
+            CheckLease();
             try
             {
+                // Return leased paints.
+                SKPaintCache.Shared.ReturnReset(_strokePaint);
+                SKPaintCache.Shared.ReturnReset(_fillPaint);
+                SKPaintCache.Shared.ReturnReset(_boxShadowPaint);
+
                 if (_grContext != null)
                 {
                     Monitor.Exit(_grContext);
@@ -505,63 +828,72 @@ namespace Avalonia.Skia
         /// <inheritdoc />
         public void PushGeometryClip(IGeometryImpl clip)
         {
+            CheckLease();
             Canvas.Save();
-            Canvas.ClipPath(((GeometryImpl)clip).EffectivePath, SKClipOperation.Intersect, true);
+            Canvas.ClipPath(((GeometryImpl)clip).FillPath, SKClipOperation.Intersect, true);
         }
 
         /// <inheritdoc />
         public void PopGeometryClip()
         {
-            Canvas.Restore();
+            CheckLease();
+            RestoreCanvas();
         }
-
-        /// <inheritdoc />
-        public void PushBitmapBlendMode(BitmapBlendingMode blendingMode)
-        {
-            _blendingModeStack.Push(_currentBlendingMode);
-            _currentBlendingMode = blendingMode;
-        }
-
-        /// <inheritdoc />
-        public void PopBitmapBlendMode()
-        {
-            _currentBlendingMode = _blendingModeStack.Pop();
-        }
-
-        public void Custom(ICustomDrawOperation custom) => custom.Render(this);
 
         /// <inheritdoc />
         public void PushOpacityMask(IBrush mask, Rect bounds)
         {
-            // TODO: This should be disposed
-            var paint = new SKPaint();
+            CheckLease();
 
-            Canvas.SaveLayer(paint);
-            _maskStack.Push(CreatePaint(paint, mask, bounds, true));
+            Canvas.SaveLayer(bounds.ToSKRect(), null);
+            _intermediateLayerDepth++;
+
+            // Mask paints are a plain color or shader, so DstIn applies the mask straight to the layer.
+            // The content of the layer gets the multiply opacity when it is drawn. The mask must not apply it a
+            // second time.
+            var contentOpacity = _currentOpacity;
+            _currentOpacity = 1;
+            PaintWrapper maskPaint;
+            try
+            {
+                maskPaint = CreatePaint(SKPaintCache.Shared.Get(), mask, bounds);
+            }
+            finally
+            {
+                _currentOpacity = contentOpacity;
+            }
+
+            maskPaint.Paint.BlendMode = SKBlendMode.DstIn;
+            _maskStack.Push((Canvas.TotalMatrix, maskPaint));
         }
 
         /// <inheritdoc />
         public void PopOpacityMask()
         {
-            using (var paint = new SKPaint { BlendMode = SKBlendMode.DstIn })
-            {
-                Canvas.SaveLayer(paint);
-                using (var paintWrapper = _maskStack.Pop())
-                {
-                    Canvas.DrawPaint(paintWrapper.Paint);
-                }
-                Canvas.Restore();
-            }
+            CheckLease();
 
-            Canvas.Restore();
+            var (transform, paintWrapper) = _maskStack.Pop();
+            Canvas.SetMatrix(transform);
+            using (paintWrapper)
+            {
+                Canvas.DrawPaint(paintWrapper.Paint);
+            }
+            // Return the paint wrapper's paint less the reset since the paint is already reset in the Dispose method above.
+            SKPaintCache.Shared.Return(paintWrapper.Paint);
+
+            RestoreCanvas();
+            _intermediateLayerDepth--;
         }
 
         /// <inheritdoc />
         public Matrix Transform
         {
-            get { return _currentTransform; }
+            // There is a Canvas.TotalMatrix (non 4x4 overload), but internally it still uses 4x4 matrix.
+            // We want to avoid SKMatrix4x4 -> SKMatrix -> Matrix conversion by directly going SKMatrix4x4 -> Matrix.
+            get { return _currentTransform ??= Canvas.TotalMatrix44.ToAvaloniaMatrix(); }
             set
             {
+                CheckLease();
                 if (_currentTransform == value)
                     return;
 
@@ -574,113 +906,230 @@ namespace Avalonia.Skia
                     transform *= _postTransform.Value;
                 }
 
-                Canvas.SetMatrix(transform.ToSKMatrix());
+                // Canvas.SetMatrix internally uses 4x4 matrix, even with SKMatrix(3x3) overload.
+                // We want to avoid Matrix -> SKMatrix -> SKMatrix4x4 conversion by directly going Matrix -> SKMatrix4x4.
+                Canvas.SetMatrix(transform.ToSKMatrix44());
             }
         }
 
-        internal void ConfigureTextRendering(PaintWrapper wrapper)
+        public object? GetFeature(Type t)
         {
-            var paint = wrapper.Paint;
+            if (t == typeof(IPartialPresentationFeature))
+                return (_session as ISkiaGpuRenderSessionWithPartialPresentation)?.PartialPresentation;
+            if (t == typeof(ISkiaSharpApiLeaseFeature))
+                return new SkiaLeaseFeature(this);
+            return null;
+        }
 
-            paint.IsEmbeddedBitmapText = true;
-            paint.SubpixelText = true;
-            paint.LcdRenderText = _canTextUseLcdRendering;
+        /// <summary>
+        /// The relative transform of a brush conjugated into target space: the
+        /// unit square maps onto <paramref name="targetRect"/>, the matrix acts
+        /// inside that space, before the absolute brush transform.
+        /// </summary>
+        private static Matrix? GetRelativeTransform(IBrush brush, Rect targetRect)
+        {
+            if (brush.RelativeTransform is not { } relativeTransform
+                || targetRect.Width <= 0 || targetRect.Height <= 0)
+            {
+                return null;
+            }
+
+            var matrix = relativeTransform.Value;
+            if (matrix.IsIdentity)
+                return null;
+
+            return Matrix.CreateTranslation(-targetRect.X, -targetRect.Y)
+                   * Matrix.CreateScale(1 / targetRect.Width, 1 / targetRect.Height)
+                   * matrix
+                   * Matrix.CreateScale(targetRect.Width, targetRect.Height)
+                   * Matrix.CreateTranslation(targetRect.X, targetRect.Y);
         }
 
         /// <summary>
         /// Configure paint wrapper for using gradient brush.
         /// </summary>
         /// <param name="paintWrapper">Paint wrapper.</param>
-        /// <param name="targetRect">Target bound rect.</param>
+        /// <param name="targetRect">Target rect.</param>
         /// <param name="gradientBrush">Gradient brush.</param>
-        private void ConfigureGradientBrush(ref PaintWrapper paintWrapper, Rect targetRect, IGradientBrush gradientBrush)
+        private static void ConfigureGradientBrush(ref PaintWrapper paintWrapper, Rect targetRect, IGradientBrush gradientBrush)
         {
             var tileMode = gradientBrush.SpreadMethod.ToSKShaderTileMode();
             var stopColors = gradientBrush.GradientStops.Select(s => s.Color.ToSKColor()).ToArray();
             var stopOffsets = gradientBrush.GradientStops.Select(s => (float)s.Offset).ToArray();
-            var position = targetRect.Position.ToSKPoint();
 
             switch (gradientBrush)
             {
                 case ILinearGradientBrush linearGradient:
-                {
-                    var start = position + linearGradient.StartPoint.ToPixels(targetRect.Size).ToSKPoint();
-                    var end = position + linearGradient.EndPoint.ToPixels(targetRect.Size).ToSKPoint();
-
-                    // would be nice to cache these shaders possibly?
-                    using (var shader =
-                        SKShader.CreateLinearGradient(start, end, stopColors, stopOffsets, tileMode))
                     {
-                        paintWrapper.Paint.Shader = shader;
-                    }
+                        var start = linearGradient.StartPoint.ToPixels(targetRect).ToSKPoint();
+                        var end = linearGradient.EndPoint.ToPixels(targetRect).ToSKPoint();
 
-                    break;
-                }
-                case IRadialGradientBrush radialGradient:
-                {
-                    var center = position + radialGradient.Center.ToPixels(targetRect.Size).ToSKPoint();
-                    var radius = (float)(radialGradient.Radius * targetRect.Width);
+                        var transform = GetRelativeTransform(linearGradient, targetRect);
+                        if (linearGradient.Transform is { } absoluteTransform)
+                        {
+                            var transformOrigin = linearGradient.TransformOrigin.ToPixels(targetRect);
+                            var offset = Matrix.CreateTranslation(transformOrigin);
+                            var absolute = (-offset) * absoluteTransform.Value * (offset);
+                            transform = transform.HasValue ? transform.Value * absolute : absolute;
+                        }
 
-                    var origin = position + radialGradient.GradientOrigin.ToPixels(targetRect.Size).ToSKPoint();
-
-                    if (origin.Equals(center))
-                    {
-                        // when the origin is the same as the center the Skia RadialGradient acts the same as D2D
-                        using (var shader =
-                            SKShader.CreateRadialGradient(center, radius, stopColors, stopOffsets, tileMode))
+                        // would be nice to cache these shaders possibly?
+                        using (var shader = transform.HasValue
+                                   ? SKShader.CreateLinearGradient(start, end, stopColors, stopOffsets, tileMode,
+                                       transform.Value.ToSKMatrix())
+                                   : SKShader.CreateLinearGradient(start, end, stopColors, stopOffsets, tileMode))
                         {
                             paintWrapper.Paint.Shader = shader;
                         }
+
+                        break;
                     }
-                    else
+                case IRadialGradientBrush radialGradient:
                     {
-                        // when the origin is different to the center use a two point ConicalGradient to match the behaviour of D2D
+                        var centerPoint = radialGradient.Center.ToPixels(targetRect);
+                        var center = centerPoint.ToSKPoint();
 
-                        // reverse the order of the stops to match D2D
-                        var reversedColors = new SKColor[stopColors.Length];
-                        Array.Copy(stopColors, reversedColors, stopColors.Length);
-                        Array.Reverse(reversedColors);
+                        var radiusX = (radialGradient.RadiusX.ToValue(targetRect.Width));
+                        var radiusY = (radialGradient.RadiusY.ToValue(targetRect.Height));
 
-                        // and then reverse the reference point of the stops
-                        var reversedStops = new float[stopOffsets.Length];
-                        for (var i = 0; i < stopOffsets.Length; i++)
+                        var originPoint = radialGradient.GradientOrigin.ToPixels(targetRect);
+
+                        Matrix? transform = null;
+
+                        if (radiusX != radiusY)
+                            transform =
+                                Matrix.CreateTranslation(-centerPoint)
+                                * Matrix.CreateScale(1, radiusY / radiusX)
+                                * Matrix.CreateTranslation(centerPoint);
+
+                        if (GetRelativeTransform(radialGradient, targetRect) is { } relative)
+                            transform = transform.HasValue ? transform * relative : relative;
+
+                        if (radialGradient.Transform != null)
                         {
-                            reversedStops[i] = stopOffsets[i];
-                            if (reversedStops[i] > 0 && reversedStops[i] < 1)
+                            var transformOrigin = radialGradient.TransformOrigin.ToPixels(targetRect);
+                            var offset = Matrix.CreateTranslation(transformOrigin);
+                            var brushTransform = (-offset) * radialGradient.Transform.Value * (offset);
+                            transform = transform.HasValue ? transform * brushTransform : brushTransform;
+                        }
+
+                        if (originPoint.Equals(centerPoint))
+                        {
+                            // when the origin is the same as the center the Skia RadialGradient acts the same as D2D
+                            using (var shader =
+                                       transform.HasValue
+                                           ? SKShader.CreateRadialGradient(center, (float)radiusX, stopColors, stopOffsets, tileMode,
+                                               transform.Value.ToSKMatrix())
+                                           : SKShader.CreateRadialGradient(center, (float)radiusX, stopColors, stopOffsets, tileMode)
+                                      )
                             {
-                                reversedStops[i] = Math.Abs(1 - stopOffsets[i]);
+                                paintWrapper.Paint.Shader = shader;
                             }
                         }
-                            
-                        // compose with a background colour of the final stop to match D2D's behaviour of filling with the final color
-                        using (var shader = SKShader.CreateCompose(
-                            SKShader.CreateColor(reversedColors[0]),
-                            SKShader.CreateTwoPointConicalGradient(center, radius, origin, 0, reversedColors, reversedStops, tileMode)
-                        ))
+                        else
+                        {
+                            // when the origin is different to the center use a two point ConicalGradient to match the behaviour of D2D
+                            if (radiusX != radiusY)
+                                // Adjust the origin point for radiusX/Y transformation by reversing it
+                                originPoint = originPoint.WithY(
+                                    (originPoint.Y - centerPoint.Y) * radiusX / radiusY + centerPoint.Y);
+
+                            var origin = originPoint.ToSKPoint();
+
+                            // Skia leaves the area that no gradient circle reaches unpainted, which only
+                            // happens when the origin is outside the circle. Everywhere else the gradient
+                            // covers the whole area, and a backdrop would show through its transparent parts.
+                            var originOffsetX = originPoint.X - centerPoint.X;
+                            var originOffsetY = originPoint.Y - centerPoint.Y;
+                            var originIsOutside =
+                                originOffsetX * originOffsetX + originOffsetY * originOffsetY >= radiusX * radiusX;
+
+                            var endOffset = stopOffsets[stopOffsets.Length - 1];
+
+                            var start = origin;
+                            var radiusStart = 0f;
+                            var end = center;
+                            var radiusEnd = (float)radiusX;
+                            var reverse = (centerPoint.X != originPoint.X  || centerPoint.Y != originPoint.Y) && endOffset == 1;
+
+                            if (reverse)
+                            {
+                                // reverse the order of the stops to match D2D
+                                (start, radiusStart, end, radiusEnd) = (end, radiusEnd, start, radiusStart);
+
+                                var count = stopOffsets.Length;
+
+                                var reversedColors = new SKColor[stopColors.Length];
+                                // and then reverse the reference point of the stops
+                                var reversedStops = new float[count];
+
+                                for (var i = 0; i < count; i++)
+                                {
+                                    var offset = radialGradient.GradientStops[i].Offset;
+
+                                    offset = 1 - offset;
+
+                                    if (MathUtilities.IsZero(offset))
+                                    {
+                                        offset = 0;
+                                    }
+
+                                    var reversedIndex = count - 1 - i;
+
+                                    reversedStops[reversedIndex] = (float)offset;
+                                    reversedColors[reversedIndex] = stopColors[i];
+                                }
+                               
+                                stopColors = reversedColors;
+                                stopOffsets = reversedStops;
+                            }
+
+                            // Fill that unpainted area with the colour the gradient clamps to, like D2D does.
+                            var gradient = transform.HasValue
+                                ? SKShader.CreateTwoPointConicalGradient(start, radiusStart, end, radiusEnd,
+                                    stopColors, stopOffsets, tileMode, transform.Value.ToSKMatrix())
+                                : SKShader.CreateTwoPointConicalGradient(start, radiusStart, end, radiusEnd,
+                                    stopColors, stopOffsets, tileMode);
+
+                            using (var shader = originIsOutside
+                                       ? SKShader.CreateCompose(SKShader.CreateColor(stopColors[0]), gradient)
+                                       : gradient)
+                            {
+                                paintWrapper.Paint.Shader = shader;
+                            }
+                        }
+
+                        break;
+                    }
+                case IConicGradientBrush conicGradient:
+                    {
+                        var center = conicGradient.Center.ToPixels(targetRect).ToSKPoint();
+
+                        // Skia's default is that angle 0 is from the right hand side of the center point
+                        // but we are matching CSS where the vertical point above the center is 0.
+                        var angle = (float)(conicGradient.Angle - 90);
+                        var rotation = SKMatrix.CreateRotationDegrees(angle, center.X, center.Y);
+
+                        var transform = GetRelativeTransform(conicGradient, targetRect);
+                        if (conicGradient.Transform is { } absoluteTransform)
+                        {
+                            var transformOrigin = conicGradient.TransformOrigin.ToPixels(targetRect);
+                            var offset = Matrix.CreateTranslation(transformOrigin);
+                            var absolute = (-offset) * absoluteTransform.Value * (offset);
+                            transform = transform.HasValue ? transform.Value * absolute : absolute;
+                        }
+
+                        if (transform.HasValue)
+                            rotation = rotation.PostConcat(transform.Value.ToSKMatrix());
+
+                        using (var shader =
+                            SKShader.CreateSweepGradient(center, stopColors, stopOffsets, rotation))
                         {
                             paintWrapper.Paint.Shader = shader;
                         }
+
+                        break;
                     }
-
-                    break;
-                }
-                case IConicGradientBrush conicGradient:
-                {
-                    var center = position + conicGradient.Center.ToPixels(targetRect.Size).ToSKPoint();
-
-                    // Skia's default is that angle 0 is from the right hand side of the center point
-                    // but we are matching CSS where the vertical point above the center is 0.
-                    var angle = (float)(conicGradient.Angle - 90);
-                    var rotation = SKMatrix.CreateRotationDegrees(angle, center.X, center.Y);
-
-                    using (var shader = 
-                        SKShader.CreateSweepGradient(center, stopColors, stopOffsets, rotation))
-                    {
-                        paintWrapper.Paint.Shader = shader;
-                    }
-
-                    break;
-                }
             }
         }
 
@@ -688,30 +1137,35 @@ namespace Avalonia.Skia
         /// Configure paint wrapper for using tile brush.
         /// </summary>
         /// <param name="paintWrapper">Paint wrapper.</param>
-        /// <param name="targetSize">Target size.</param>
+        /// <param name="targetBox">Target bounding box.</param>
         /// <param name="tileBrush">Tile brush to use.</param>
         /// <param name="tileBrushImage">Tile brush image.</param>
-        private void ConfigureTileBrush(ref PaintWrapper paintWrapper, Size targetSize, ITileBrush tileBrush, IDrawableBitmapImpl tileBrushImage)
+        private void ConfigureTileBrush(ref PaintWrapper paintWrapper, Rect targetBox, ITileBrush tileBrush, IDrawableBitmapImpl tileBrushImage)
         {
-            var calc = new TileBrushCalculator(tileBrush, tileBrushImage.PixelSize.ToSizeWithDpi(_dpi), targetSize);
-            var intermediate = CreateRenderTarget(calc.IntermediateSize, false);
+            var calc = new TileBrushCalculator(tileBrush, tileBrushImage.PixelSize.ToSizeWithDpi(_intermediateSurfaceDpi), targetBox.Size);
+            var intermediate = CreateRenderTarget(
+                PixelSize.FromSizeWithDpi(calc.IntermediateSize, _intermediateSurfaceDpi), false, true);
 
             paintWrapper.AddDisposable(intermediate);
 
-            using (var context = intermediate.CreateDrawingContext(null))
+            using (var context = intermediate.CreateDrawingContext())
             {
                 var sourceRect = new Rect(tileBrushImage.PixelSize.ToSizeWithDpi(96));
-                var targetRect = new Rect(tileBrushImage.PixelSize.ToSizeWithDpi(_dpi));
+                var targetRect = new Rect(tileBrushImage.PixelSize.ToSizeWithDpi(_intermediateSurfaceDpi));
 
                 context.Clear(Colors.Transparent);
                 context.PushClip(calc.IntermediateClip);
+                context.PushRenderOptions(RenderOptions);
+                
                 context.Transform = calc.IntermediateTransform;
+                
                 context.DrawBitmap(
-                    RefCountable.CreateUnownedNotClonable(tileBrushImage),
+                    tileBrushImage,
                     1,
                     sourceRect,
-                    targetRect,
-                    tileBrush.BitmapInterpolationMode);
+                    targetRect);
+
+                context.PopRenderOptions();
                 context.PopClip();
             }
 
@@ -722,14 +1176,14 @@ namespace Avalonia.Skia
 
             SKShaderTileMode tileX =
                 tileBrush.TileMode == TileMode.None
-                    ? SKShaderTileMode.Clamp
+                    ? SKShaderTileMode.Decal
                     : tileBrush.TileMode == TileMode.FlipX || tileBrush.TileMode == TileMode.FlipXY
                         ? SKShaderTileMode.Mirror
                         : SKShaderTileMode.Repeat;
 
             SKShaderTileMode tileY =
                 tileBrush.TileMode == TileMode.None
-                    ? SKShaderTileMode.Clamp
+                    ? SKShaderTileMode.Decal
                     : tileBrush.TileMode == TileMode.FlipY || tileBrush.TileMode == TileMode.FlipXY
                         ? SKShaderTileMode.Mirror
                         : SKShaderTileMode.Repeat;
@@ -743,7 +1197,25 @@ namespace Avalonia.Skia
             SKMatrix.Concat(
                 ref paintTransform,
                 tileTransform,
-                SKMatrix.CreateScale((float)(96.0 / _dpi.X), (float)(96.0 / _dpi.Y)));
+                SKMatrix.CreateScale((float)(96.0 / _intermediateSurfaceDpi.X), (float)(96.0 / _intermediateSurfaceDpi.Y)));
+
+            if (tileBrush.DestinationRect.Unit == RelativeUnit.Relative)
+                paintTransform =
+                    paintTransform.PreConcat(SKMatrix.CreateTranslation((float)targetBox.X, (float)targetBox.Y));
+
+            // Both brush transforms act on the tile once it sits in target space, the relative one
+            // first.
+            if (GetRelativeTransform(tileBrush, targetBox) is { } relativeTransform)
+                paintTransform = paintTransform.PostConcat(relativeTransform.ToSKMatrix());
+
+            if (tileBrush.Transform is { })
+            {
+                var origin = tileBrush.TransformOrigin.ToPixels(targetBox);
+                var offset = Matrix.CreateTranslation(origin);
+                var transform = (-offset) * tileBrush.Transform.Value * (offset);
+
+                paintTransform = paintTransform.PostConcat(transform.ToSKMatrix());
+            }
 
             using (var shader = image.ToShader(tileX, tileY, paintTransform))
             {
@@ -751,39 +1223,152 @@ namespace Avalonia.Skia
             }
         }
 
-        /// <summary>
-        /// Configure paint wrapper to use visual brush.
-        /// </summary>
-        /// <param name="paintWrapper">Paint wrapper.</param>
-        /// <param name="visualBrush">Visual brush.</param>
-        /// <param name="visualBrushRenderer">Visual brush renderer.</param>
-        /// <param name="tileBrushImage">Tile brush image.</param>
-        private void ConfigureVisualBrush(ref PaintWrapper paintWrapper, IVisualBrush visualBrush, IVisualBrushRenderer visualBrushRenderer, ref IDrawableBitmapImpl tileBrushImage)
+        private void ConfigureSceneBrushContent(ref PaintWrapper paintWrapper, ISceneBrushContent content,
+            Rect targetRect)
         {
-            if (_visualBrushRenderer == null)
-            {
-                throw new NotSupportedException("No IVisualBrushRenderer was supplied to DrawingContextImpl.");
-            }
-
-            var intermediateSize = visualBrushRenderer.GetRenderTargetSize(visualBrush);
+            if(content.UseScalableRasterization)
+                ConfigureSceneBrushContentWithPicture(ref paintWrapper, content, targetRect);
+            else
+                ConfigureSceneBrushContentWithSurface(ref paintWrapper, content, targetRect);
+        }
+        
+        private void ConfigureSceneBrushContentWithSurface(ref PaintWrapper paintWrapper, ISceneBrushContent content,
+            Rect targetRect)
+        {
+            var rect = content.Rect;
+            var intermediateSize = rect.Size;
 
             if (intermediateSize.Width >= 1 && intermediateSize.Height >= 1)
             {
-                var intermediate = CreateRenderTarget(intermediateSize, false);
+                using var intermediate = CreateRenderTarget(
+                    PixelSize.FromSizeWithDpi(intermediateSize, _intermediateSurfaceDpi), false, true);
 
-                using (var ctx = intermediate.CreateDrawingContext(visualBrushRenderer))
+                using (var ctx = intermediate.CreateDrawingContext())
                 {
+                    ctx.PushRenderOptions(RenderOptions);
                     ctx.Clear(Colors.Transparent);
-
-                    visualBrushRenderer.RenderVisualBrush(ctx, visualBrush);
+                    content.Render(ctx, rect.TopLeft == default ? null : Matrix.CreateTranslation(-rect.X, -rect.Y));
+                    ctx.PopRenderOptions();
                 }
 
-                tileBrushImage = intermediate;
-                paintWrapper.AddDisposable(tileBrushImage);
+                ConfigureTileBrush(ref paintWrapper, targetRect, content.Brush, intermediate);
+            }
+        }
+        
+        private void ConfigureSceneBrushContentWithPicture(ref PaintWrapper paintWrapper, ISceneBrushContent content,
+            Rect targetRect)
+        {
+            // To understand what happens here, read
+            // https://learn.microsoft.com/en-us/dotnet/api/system.windows.media.tilebrush
+            // and the rest of the docs
+            
+            // Avalonia follows WPF and WPF's brushes completely ignore whatever layout bounds visuals have, 
+            // and instead are using content bounds, e. g.
+            // ╔════════════════════════════════════╗  <--- target control
+            // ║                                    ║       layout bounds
+            // ║  ╔═════╗───────────┐ <--- content  ║
+            // ║  ║     ║<- content │      bounds   ║
+            // ║  ╚═════╝        ╔══╗               ║
+            // ║  │  ^ content   ╚══╝               ║
+            // ║  │ ╔═════╗content^ │               ║
+            // ║  └─╚═════╝─────────┘               ║
+            // ║                                    ║
+            // ╚════════════════════════════════════╝
+            //
+            // Source Rect (aka ViewBox) is relative to the content bounds, not to the visual/drawing
+            
+            var contentRect = content.Rect;
+            var sourceRect = content.Brush.SourceRect.ToPixels(contentRect);
+            
+            // Early escape
+            if (contentRect.Size.Width <= 0 || contentRect.Size.Height <= 0
+                || sourceRect.Size.Width <= 0 || sourceRect.Size.Height <= 0)
+            {
+                paintWrapper.Paint.Color = SKColor.Empty;
+                return;
+            }
+            
+            // We are moving the render area to make the top-left corner of the SourceRect (ViewBox) to be at (0,0)
+            // of the tile
+            var contentRenderTransform = Matrix.CreateTranslation(-sourceRect.X, -sourceRect.Y);
+            
+            // DestinationRect (aka Viewport) is specified relative to the target rect
+            var destinationRect = content.Brush.DestinationRect.ToPixels(targetRect);
+            
+            // Tile size matches the destination rect size
+            var tileSize = destinationRect.Size;
+            
+            // Apply transforms to stretch content to match the tile
+            if (sourceRect.Size != tileSize)
+            {
+                // Stretch the content rect to match the tile size
+                var scale = content.Brush.Stretch.CalculateScaling(tileSize, sourceRect.Size);
+
+                // And move the resulting rect according to alignment rules
+                var alignmentTranslate = TileBrushCalculator.CalculateTranslate(
+                    content.Brush.AlignmentX,
+                    content.Brush.AlignmentY, sourceRect.Size * scale, tileSize);
+
+                contentRenderTransform = contentRenderTransform * Matrix.CreateScale(scale) *
+                                         Matrix.CreateTranslation(alignmentTranslate);
+            }
+            
+            // Pre-rasterize the tile into SKPicture
+            using var pictureTarget = new PictureRenderTarget(_gpu, _grContext, _intermediateSurfaceDpi);
+            using (var ctx = pictureTarget.CreateDrawingContext(tileSize, false))
+            {
+                ctx.PushRenderOptions(RenderOptions);
+                content.Render(ctx, contentRenderTransform);
+                ctx.PopRenderOptions();
+            }
+            using var tile = pictureTarget.GetPicture();
+            
+            // If there is no BrushTransform and destinationRect is at (0,0) we don't need any transforms
+            Matrix shaderTransform = Matrix.Identity;
+
+            // Apply destinationRect position
+            if (destinationRect.Position != default)
+                shaderTransform = Matrix.CreateTranslation(destinationRect.X, destinationRect.Y);
+
+            // Apply Brush.RelativeTransform and Brush.Transform to SKShader, in that order
+            if (GetRelativeTransform(content, targetRect) is { } relativeTransform)
+                shaderTransform *= relativeTransform;
+
+            if (content.Transform != null)
+            {
+                
+                var transformOrigin = content.TransformOrigin.ToPixels(targetRect);
+                var offset = Matrix.CreateTranslation(transformOrigin);
+                shaderTransform *= (-offset) * content.Transform.Value * (offset);
+            }
+            
+            // Create shader
+            var (tileX, tileY) = GetTileModes(content.Brush.TileMode);
+            using(var shader = tile.ToShader(tileX, tileY, shaderTransform.ToSKMatrix(), 
+                      new SKRect(0, 0, tile.CullRect.Width, tile.CullRect.Height)))
+            {
+                paintWrapper.Paint.Shader = shader;
             }
         }
 
-        static SKColorFilter CreateAlphaColorFilter(double opacity)
+        (SKShaderTileMode x, SKShaderTileMode y) GetTileModes(TileMode mode)
+        {
+            return (
+                mode == TileMode.None
+                    ? SKShaderTileMode.Decal
+                    : mode == TileMode.FlipX || mode == TileMode.FlipXY
+                        ? SKShaderTileMode.Mirror
+                        : SKShaderTileMode.Repeat,
+
+
+                mode == TileMode.None
+                    ? SKShaderTileMode.Decal
+                    : mode == TileMode.FlipY || mode == TileMode.FlipXY
+                        ? SKShaderTileMode.Mirror
+                        : SKShaderTileMode.Repeat);
+        }
+
+        private static SKColorFilter CreateAlphaColorFilter(double opacity)
         {
             if (opacity > 1)
                 opacity = 1;
@@ -798,7 +1383,7 @@ namespace Avalonia.Skia
             return SKColorFilter.CreateTable(a, c, c, c);
         }
 
-        static byte Blend(byte leftColor, byte leftAlpha, byte rightColor, byte rightAlpha)
+        private static byte Blend(byte leftColor, byte leftAlpha, byte rightColor, byte rightAlpha)
         {
             var ca = leftColor / 255d;
             var aa = leftAlpha / 255d;
@@ -808,25 +1393,11 @@ namespace Avalonia.Skia
             return (byte)(r * 255);
         }
 
-        static Color Blend(Color left, Color right)
+        internal PaintWrapper CreateAcrylicPaint (SKPaint paint, IExperimentalAcrylicMaterial material)
         {
-            var aa = left.A / 255d;
-            var ab = right.A / 255d;
-            return new Color(
-                (byte)((aa + ab * (1 - aa)) * 255),
-                Blend(left.R, left.A, right.R, right.A),
-                Blend(left.G, left.A, right.G, right.A),
-                Blend(left.B, left.A, right.B, right.A)                
-            );
-        }
-
-        internal PaintWrapper CreateAcrylicPaint (SKPaint paint, IExperimentalAcrylicMaterial material, bool disposePaint = false)
-        {
-            var paintWrapper = new PaintWrapper(paint, disposePaint);
+            var paintWrapper = new PaintWrapper(paint);
 
             paint.IsAntialias = true;
-
-            double opacity = _currentOpacity;
 
             var tintOpacity =
                 material.BackgroundSource == AcrylicBackgroundSource.Digger ?
@@ -869,15 +1440,14 @@ namespace Avalonia.Skia
         /// <param name="paint">The paint to wrap.</param>
         /// <param name="brush">Source brush.</param>
         /// <param name="targetRect">Target rect.</param>
-        /// <param name="disposePaint">Optional dispose of the supplied paint.</param>
         /// <returns>Paint wrapper for given brush.</returns>
-        internal PaintWrapper CreatePaint(SKPaint paint, IBrush brush, Rect targetRect, bool disposePaint = false)
+        internal PaintWrapper CreatePaint(SKPaint paint, IBrush brush, Rect targetRect)
         {
-            var paintWrapper = new PaintWrapper(paint, disposePaint);
+            var paintWrapper = new PaintWrapper(paint);
 
-            paint.IsAntialias = true;
+            paint.IsAntialias = RenderOptions.EdgeMode != EdgeMode.Aliased;
 
-            double opacity = brush.Opacity * _currentOpacity;
+            double opacity = brush.Opacity * (_useOpacitySaveLayer ? 1 :_currentOpacity);
 
             if (brush is ISolidColorBrush solid)
             {
@@ -896,21 +1466,34 @@ namespace Avalonia.Skia
             }
 
             var tileBrush = brush as ITileBrush;
-            var visualBrush = brush as IVisualBrush;
             var tileBrushImage = default(IDrawableBitmapImpl);
 
-            if (visualBrush != null)
+            if (brush is ISceneBrush sceneBrush)
             {
-                ConfigureVisualBrush(ref paintWrapper, visualBrush, _visualBrushRenderer, ref tileBrushImage);
+                using (var content = sceneBrush.CreateContent())
+                {
+                    if (content != null)
+                    {
+                        ConfigureSceneBrushContent(ref paintWrapper, content, targetRect);
+                        return paintWrapper;
+                    }
+                    else
+                        paint.Color = default;
+                }
+            }
+            else if (brush is ISceneBrushContent sceneBrushContent)
+            {
+                ConfigureSceneBrushContent(ref paintWrapper, sceneBrushContent, targetRect);
+                return paintWrapper;
             }
             else
             {
-                tileBrushImage = (IDrawableBitmapImpl)(tileBrush as IImageBrush)?.Source?.PlatformImpl.Item;
+                tileBrushImage = (tileBrush as IImageBrush)?.Source?.GetBitmap() as IDrawableBitmapImpl;
             }
 
             if (tileBrush != null && tileBrushImage != null)
             {
-                ConfigureTileBrush(ref paintWrapper, targetRect.Size, tileBrush, tileBrushImage);
+                ConfigureTileBrush(ref paintWrapper, targetRect, tileBrush, tileBrushImage);
             }
             else
             {
@@ -926,18 +1509,17 @@ namespace Avalonia.Skia
         /// <param name="paint">The paint to wrap.</param>
         /// <param name="pen">Source pen.</param>
         /// <param name="targetRect">Target rect.</param>
-        /// <param name="disposePaint">Optional dispose of the supplied paint.</param>
         /// <returns></returns>
-        private PaintWrapper CreatePaint(SKPaint paint, IPen pen, Rect targetRect, bool disposePaint = false)
+        private PaintWrapper? TryCreatePaint(SKPaint paint, IPen pen, Rect targetRect)
         {
             // In Skia 0 thickness means - use hairline rendering
             // and for us it means - there is nothing rendered.
-            if (pen.Thickness == 0d)
+            if (pen.Brush is not { } brush || pen.Thickness == 0d)
             {
-                return default;
+                return null;
             }
 
-            var rv = CreatePaint(paint, pen.Brush, targetRect, disposePaint);
+            var rv = CreatePaint(paint, brush, targetRect);
 
             paint.IsStroke = true;
             paint.StrokeWidth = (float) pen.Thickness;
@@ -946,50 +1528,15 @@ namespace Avalonia.Skia
             // https://docs.microsoft.com/en-us/xamarin/xamarin-forms/user-interface/graphics/skiasharp/paths/dots
             // TODO: Still something is off, dashes are now present, but don't look the same as D2D ones.
 
-            switch (pen.LineCap)
-            {
-                case PenLineCap.Round:
-                    paint.StrokeCap = SKStrokeCap.Round;
-                    break;
-                case PenLineCap.Square:
-                    paint.StrokeCap = SKStrokeCap.Square;
-                    break;
-                default:
-                    paint.StrokeCap = SKStrokeCap.Butt;
-                    break;
-            }
-
-            switch (pen.LineJoin)
-            {
-                case PenLineJoin.Miter:
-                    paint.StrokeJoin = SKStrokeJoin.Miter;
-                    break;
-                case PenLineJoin.Round:
-                    paint.StrokeJoin = SKStrokeJoin.Round;
-                    break;
-                default:
-                    paint.StrokeJoin = SKStrokeJoin.Bevel;
-                    break;
-            }
+            paint.StrokeCap = pen.LineCap.ToSKStrokeCap();
+            paint.StrokeJoin = pen.LineJoin.ToSKStrokeJoin();
 
             paint.StrokeMiter = (float) pen.MiterLimit;
 
-            if (pen.DashStyle?.Dashes != null && pen.DashStyle.Dashes.Count > 0)
+            if (DrawingContextHelper.TryCreateDashEffect(pen, out var dashEffect))
             {
-                var srcDashes = pen.DashStyle.Dashes;
-                var dashesArray = new float[srcDashes.Count];
-
-                for (var i = 0; i < srcDashes.Count; ++i)
-                {
-                    dashesArray[i] = (float) srcDashes[i] * paint.StrokeWidth;
-                }
-
-                var offset = (float)(pen.DashStyle.Offset * pen.Thickness);
-
-                var pe = SKPathEffect.CreateDash(dashesArray, offset);
-
-                paint.PathEffect = pe;
-                rv.AddDisposable(pe);
+                paint.PathEffect = dashEffect;
+                rv.AddDisposable(dashEffect);
             }
 
             return rv;
@@ -998,24 +1545,25 @@ namespace Avalonia.Skia
         /// <summary>
         /// Create new render target compatible with this drawing context.
         /// </summary>
-        /// <param name="size">The size of the render target in DIPs.</param>
+        /// <param name="pixelSize">The size of the render target.</param>
         /// <param name="isLayer">Whether the render target is being created for a layer.</param>
+        /// <param name="useScaledDrawing">Auto-scales to DPI</param>
         /// <param name="format">Pixel format.</param>
         /// <returns></returns>
-        private SurfaceRenderTarget CreateRenderTarget(Size size, bool isLayer, PixelFormat? format = null)
+        private SurfaceRenderTarget CreateRenderTarget(PixelSize pixelSize, bool isLayer, bool useScaledDrawing, PixelFormat? format = null)
         {
-            var pixelSize = PixelSize.FromSizeWithDpi(size, _dpi);
             var createInfo = new SurfaceRenderTarget.CreateInfo
             {
                 Width = pixelSize.Width,
                 Height = pixelSize.Height,
-                Dpi = _dpi,
+                Dpi = _intermediateSurfaceDpi,
                 Format = format,
-                DisableTextLcdRendering = !_canTextUseLcdRendering,
+                DisableTextLcdRendering = isLayer ? _disableSubpixelTextRendering : true,
                 GrContext = _grContext,
                 Gpu = _gpu,
                 Session = _session,
                 DisableManualFbo = !isLayer,
+                UseScaledDrawing = useScaledDrawing
             };
 
             return new SurfaceRenderTarget(createInfo);
@@ -1052,30 +1600,18 @@ namespace Avalonia.Skia
         {
             //We are saving memory allocations there
             public readonly SKPaint Paint;
-            private readonly bool _disposePaint;
 
-            private IDisposable _disposable1;
-            private IDisposable _disposable2;
-            private IDisposable _disposable3;
+            private IDisposable? _disposable1;
+            private IDisposable? _disposable2;
+            private IDisposable? _disposable3;
 
-            public PaintWrapper(SKPaint paint, bool disposePaint)
+            public PaintWrapper(SKPaint paint)
             {
                 Paint = paint;
-                _disposePaint = disposePaint;
 
                 _disposable1 = null;
                 _disposable2 = null;
                 _disposable3 = null;
-            }
-
-            public IDisposable ApplyTo(SKPaint paint)
-            {
-                var state = new PaintState(paint, paint.Color, paint.Shader);
-
-                paint.Color = Paint.Color;
-                paint.Shader = Paint.Shader;
-
-                return state;
             }
 
             /// <summary>
@@ -1109,15 +1645,7 @@ namespace Avalonia.Skia
             /// <inheritdoc />
             public void Dispose()
             {
-                if (_disposePaint)
-                {
-                    Paint?.Dispose();
-                }
-                else
-                {
-                    Paint?.Reset();
-                }
-
+                Paint?.Reset();
                 _disposable1?.Dispose();
                 _disposable2?.Dispose();
                 _disposable3?.Dispose();

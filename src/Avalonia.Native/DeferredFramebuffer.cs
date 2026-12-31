@@ -7,12 +7,14 @@ namespace Avalonia.Native
 {
     internal unsafe class DeferredFramebuffer : ILockedFramebuffer
     {
-        private readonly Func<Action<IAvnWindowBase>, bool> _lockWindow;
-
-        public DeferredFramebuffer(Func<Action<IAvnWindowBase>, bool> lockWindow,
+        private readonly IAvnSoftwareRenderTarget _renderTarget;
+        private readonly Action<Action<IAvnTopLevel>> _lockTopLevel;
+        
+        public DeferredFramebuffer(IAvnSoftwareRenderTarget renderTarget, Action<Action<IAvnTopLevel>> lockTopLevel,
                                    int width, int height, Vector dpi)
         {
-            _lockWindow = lockWindow;
+            _renderTarget = renderTarget;
+            _lockTopLevel = lockTopLevel;
             Address = Marshal.AllocHGlobal(width * height * 4);
             Size = new PixelSize(width, height);
             RowBytes = width * 4;
@@ -26,55 +28,30 @@ namespace Avalonia.Native
         public int RowBytes { get; set; }
         public Vector Dpi { get; set; }
         public PixelFormat Format { get; set; }
-
-        class Disposer : CallbackBase
-        {
-            private IntPtr _ptr;
-
-            public Disposer(IntPtr ptr)
-            {
-                _ptr = ptr;
-            }
-
-            protected override void Destroyed()
-            {
-                if(_ptr != IntPtr.Zero)
-                {
-                    Marshal.FreeHGlobal(_ptr);
-                    _ptr = IntPtr.Zero;
-                }
-            }
-        }
+        public AlphaFormat AlphaFormat { get; set; }
 
         public void Dispose()
         {
             if (Address == IntPtr.Zero)
                 return;
 
-            if (!_lockWindow(win =>
+            _lockTopLevel(win =>
             {
                 var fb = new AvnFramebuffer
                 {
                     Data = Address.ToPointer(),
-                    Dpi = new AvnVector
-                    {
-                        X = Dpi.X,
-                        Y = Dpi.Y
-                    },
+                    Dpi = new AvnVector { X = Dpi.X, Y = Dpi.Y },
                     Width = Size.Width,
                     Height = Size.Height,
-                    PixelFormat = (AvnPixelFormat)Format,
+                    PixelFormat = (AvnPixelFormat)Format.FormatEnum,
                     Stride = RowBytes
                 };
 
-                using (var d = new Disposer(Address))
-                {
-                    win.ThreadSafeSetSwRenderedFrame(&fb, d);
-                }
-            }))
-            {
-                Marshal.FreeHGlobal(Address);
-            }
+                _renderTarget.SetFrame(&fb);
+
+            });
+            
+            Marshal.FreeHGlobal(Address);
 
             Address = IntPtr.Zero;
         }

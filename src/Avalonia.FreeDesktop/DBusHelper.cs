@@ -1,87 +1,57 @@
 using System;
 using System.Threading;
 using Avalonia.Logging;
-using Avalonia.Threading;
-using Tmds.DBus;
+using Tmds.DBus.Protocol;
 
 namespace Avalonia.FreeDesktop
 {
-    public class DBusHelper
+    internal static class DBusHelper
     {
-        /// <summary>
-        /// This class uses synchronous execution at DBus connection establishment stage
-        /// then switches to using AvaloniaSynchronizationContext
-        /// </summary>
-        class DBusSyncContext : SynchronizationContext
+        private static DBusConnection? s_defaultConntection;
+        private static bool s_defaultConnectionFailed;
+        public static DBusConnection? DefaultConnection
         {
-            private SynchronizationContext _ctx;
-            private object _lock = new object();
-
-            public override void Post(SendOrPostCallback d, object state)
+            get
             {
-                lock (_lock)
+                if (s_defaultConntection == null && !s_defaultConnectionFailed)
                 {
-                    if (_ctx != null)
-                        _ctx?.Post(d, state);
-                    else
-                        lock (_lock)
-                            d(state);
+                    s_defaultConntection = TryCreateNewConnection();
+                    if (s_defaultConntection == null)
+                        s_defaultConnectionFailed = true;
                 }
-            }
 
-            public override void Send(SendOrPostCallback d, object state)
-            {
-                lock (_lock)
-                {
-                    if (_ctx != null)
-                        _ctx?.Send(d, state);
-                    else
-
-                        d(state);
-                }
-            }
-
-            public void Initialized()
-            {
-                lock (_lock)
-                    _ctx = new AvaloniaSynchronizationContext();
+                return s_defaultConntection;
             }
         }
-        public static Connection Connection { get; private set; }
 
-        public static Connection TryInitialize(string dbusAddress = null)
+        public static DBusConnection? TryCreateNewConnection(string? dbusAddress = null)
         {
-            if (Connection != null)
-                return Connection;
             var oldContext = SynchronizationContext.Current;
+            DBusConnection? conn = null;
             try
             {
-
-                var dbusContext = new DBusSyncContext();
-                SynchronizationContext.SetSynchronizationContext(dbusContext);
-                var conn = new Connection(new ClientConnectionOptions(dbusAddress ?? Address.Session)
+                SynchronizationContext.SetSynchronizationContext(null);
+                conn = new DBusConnection(new DBusConnectionOptions(dbusAddress ?? DBusAddress.Session!)
                 {
                     AutoConnect = false,
-                    SynchronizationContext = dbusContext
                 });
-                // Connect synchronously
-                conn.ConnectAsync().Wait();
 
-                // Initialize a brand new sync-context
-                dbusContext.Initialized();
-                Connection = conn;
+                // Connect synchronously
+                conn.ConnectAsync().GetAwaiter().GetResult();
+                return conn;
             }
             catch (Exception e)
             {
                 Logger.TryGet(LogEventLevel.Error, "DBUS")
                     ?.Log(null, "Unable to connect to DBus: " + e);
+                conn?.Dispose();
             }
             finally
             {
                 SynchronizationContext.SetSynchronizationContext(oldContext);
             }
 
-            return Connection;
+            return null;
         }
     }
 }

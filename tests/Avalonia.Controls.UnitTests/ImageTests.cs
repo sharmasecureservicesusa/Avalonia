@@ -1,11 +1,13 @@
-using Moq;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using Avalonia.UnitTests;
+using Moq;
 using Xunit;
 
 namespace Avalonia.Controls.UnitTests
 {
-    public class ImageTests
+    public class ImageTests : ScopedTestBase
     {
         [Fact]
         public void Measure_Should_Return_Correct_Size_For_No_Stretch()
@@ -164,7 +166,35 @@ namespace Avalonia.Controls.UnitTests
             Assert.Equal(new Size(25, 100), target.Bounds.Size);
         }
 
-        private IBitmap CreateBitmap(int width, int height)
+        [Fact]
+        public void DrawingImage_Source_Invalidates_Measure()
+        {
+            using var app = UnitTestApplication.Start(TestServices.MockPlatformRenderInterface);
+            GeometryDrawing drawing = new GeometryDrawing();
+            drawing.Geometry = new RectangleGeometry(new Rect(0, 0, 500, 500));
+            DrawingImage image = new DrawingImage(drawing);
+            var target = new Image
+            {
+                Stretch = Stretch.None,
+                HorizontalAlignment = Layout.HorizontalAlignment.Center,
+                VerticalAlignment = Layout.VerticalAlignment.Center,
+                Source = image
+            };
+
+            var root = new TestRoot(target);
+            root.ExecuteInitialLayoutPass();
+
+            Assert.Equal(new Size(500, 500), target.DesiredSize);
+
+            drawing.Geometry = new RectangleGeometry(new Rect(0, 0, 600, 600));
+
+            Dispatcher.UIThread.RunJobs(null, TestContext.Current.CancellationToken);
+            root.LayoutManager.ExecuteLayoutPass();
+
+            Assert.Equal(new Size(600, 600), target.DesiredSize);
+        }
+
+        private static IBitmap CreateBitmap(int width, int height)
         {
             return Mock.Of<IBitmap>(x => x.Size == new Size(width, height));
         }

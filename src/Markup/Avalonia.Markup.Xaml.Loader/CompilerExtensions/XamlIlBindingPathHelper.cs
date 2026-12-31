@@ -1,38 +1,44 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Text;
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Reflection.Emit;
-using Avalonia.Markup.Parsers;
+using Avalonia.Data.Core.Parsers;
 using Avalonia.Markup.Xaml.XamlIl.CompilerExtensions.Transformers;
+using XamlX;
 using XamlX.Ast;
+using XamlX.Emit;
+using XamlX.IL;
 using XamlX.Transform;
 using XamlX.Transform.Transformers;
 using XamlX.TypeSystem;
-using XamlX;
-using XamlX.Emit;
-using XamlX.IL;
-using Avalonia.Utilities;
-
-using XamlIlEmitContext = XamlX.Emit.XamlEmitContext<XamlX.IL.IXamlILEmitter, XamlX.IL.XamlILNodeEmitResult>;
+using XamlIlEmitContext = XamlX.Emit.XamlEmitContextWithLocals<XamlX.IL.IXamlILEmitter, XamlX.IL.XamlILNodeEmitResult>;
 
 namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
 {
     static class XamlIlBindingPathHelper
     {
-        public static IXamlType UpdateCompiledBindingExtension(AstTransformationContext context, XamlAstConstructableObjectNode binding, IXamlType startType)
+        public static IXamlType UpdateCompiledBindingExtension(AstTransformationContext context, XamlAstConstructableObjectNode binding, Func<IXamlType> startTypeResolver, IXamlType selfType)
         {
-            IXamlType bindingResultType = null;
+            IXamlType? bindingResultType;
             if (binding.Arguments.Count > 0 && binding.Arguments[0] is ParsedBindingPathNode bindingPath)
             {
                 var transformed = TransformBindingPath(
                     context,
                     bindingPath,
-                    startType,
+                    startTypeResolver,
+                    selfType,
                     bindingPath.Path);
+
+                transformed = TransformForTargetTyping(transformed, context);
 
                 bindingResultType = transformed.BindingResultType;
                 binding.Arguments[0] = transformed;
+            }
+            else if (binding.Arguments.Count > 0 && binding.Arguments[0] is XamlIlBindingPathNode alreadyTransformed)
+            {
+                bindingResultType = alreadyTransformed.BindingResultType;
             }
             else
             {
@@ -41,36 +47,104 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
 
                 if (bindingPathAssignment is null)
                 {
-                    return startType;
+                    return startTypeResolver();
                 }
 
-                if (bindingPathAssignment.Values[0] is ParsedBindingPathNode bindingPathNode)
+                if (bindingPathAssignment.Values[0] is XamlIlBindingPathNode pathNode)
+                {
+                    bindingResultType = pathNode.BindingResultType;
+                }
+                else if (bindingPathAssignment.Values[0] is ParsedBindingPathNode bindingPathNode)
                 {
                     var transformed = TransformBindingPath(
                         context,
                         bindingPathNode,
-                        startType,
+                        startTypeResolver,
+                        selfType,
                         bindingPathNode.Path);
+
+                    transformed = TransformForTargetTyping(transformed, context);
 
                     bindingResultType = transformed.BindingResultType;
                     bindingPathAssignment.Values[0] = transformed;
                 }
                 else
                 {
-                    throw new InvalidOperationException();
+                    throw new InvalidOperationException("Invalid state of Path property");
                 }
             }
 
             return bindingResultType;
         }
 
-        private static IXamlIlBindingPathNode TransformBindingPath(AstTransformationContext context, IXamlLineInfo lineInfo, IXamlType startType, IEnumerable<BindingExpressionGrammar.INode> bindingExpression)
+        private static XamlIlBindingPathNode TransformForTargetTyping(XamlIlBindingPathNode transformed, AstTransformationContext context)
+        {
+            var parentNode = context.ParentNodes().OfType<XamlPropertyAssignmentNode>().FirstOrDefault();
+
+            if (parentNode == null)
+            {
+                return transformed;
+            }
+            
+            var lastElement = transformed.Elements.LastOrDefault();
+            
+            if (GetPropertyType(context, parentNode) == context.GetAvaloniaTypes().ICommand && lastElement is XamlIlClrMethodPathElementNode methodPathElement)
+            {
+                var executeMethod = methodPathElement.Method;
+                var canExecuteMethod = executeMethod.DeclaringType.FindMethod(new FindMethodMethodSignature(
+                    $"Can{executeMethod.Name}",
+                    context.Configuration.WellKnownTypes.Boolean,
+                    context.Configuration.WellKnownTypes.Object));
+
+                List<string> dependsOnProperties = new();
+                if (canExecuteMethod is not null)
+                {
+                    foreach (var attr in canExecuteMethod.CustomAttributes)
+                    {
+                        if (attr.Type == context.GetAvaloniaTypes().DependsOnAttribute)
+                        {
+                            dependsOnProperties.Add((string)attr.Parameters[0]!);
+                        }
+                    }
+                }
+                transformed.Elements.RemoveAt(transformed.Elements.Count - 1);
+                transformed.Elements.Add(new XamlIlClrMethodAsCommandPathElementNode(context.GetAvaloniaTypes().ICommand, executeMethod, canExecuteMethod, dependsOnProperties));
+            }
+
+            return transformed;
+        }
+
+        private static IXamlType? GetPropertyType(AstTransformationContext context, XamlPropertyAssignmentNode node)
+        {
+            var setterType = context.GetAvaloniaTypes().Setter;
+
+            if (node.Property.DeclaringType == setterType && node.Property.Name == "Value")
+            {
+                // The property is a Setter.Value property. We need to get the type of the property that the Setter.Value property is setting.
+                var setter = context.ParentNodes()
+                    .SkipWhile(x => x != node)
+                    .OfType<XamlAstConstructableObjectNode>()
+                    .Take(1)
+                    .FirstOrDefault(x => x.Type.GetClrType() == setterType);
+                var propertyAssignment = setter?.Children.OfType<XamlPropertyAssignmentNode>()
+                    .FirstOrDefault(x => x.Property.GetClrProperty().Name == "Property");
+                var property = propertyAssignment?.Values.FirstOrDefault() as IXamlIlAvaloniaPropertyNode;
+
+                if (property?.AvaloniaPropertyType is { } propertyType)
+                    return propertyType;
+            }
+
+            return node.Property.Getter?.ReturnType;
+        }
+
+        [UnconditionalSuppressMessage("Trimming", "IL2122", Justification = TrimmingMessages.TypesInCoreOrAvaloniaAssembly)]
+        private static XamlIlBindingPathNode TransformBindingPath(AstTransformationContext context, IXamlLineInfo lineInfo, Func<IXamlType> startTypeResolver, IXamlType selfType, IEnumerable<BindingExpressionGrammar.INode> bindingExpression)
         {
             List<IXamlIlBindingPathElementNode> transformNodes = new List<IXamlIlBindingPathElementNode>();
             List<IXamlIlBindingPathElementNode> nodes = new List<IXamlIlBindingPathElementNode>();
             foreach (var astNode in bindingExpression)
             {
-                var targetType = nodes.Count == 0 ? startType : nodes[nodes.Count - 1].Type;
+                var targetTypeResolver = nodes.Count == 0 ? startTypeResolver : () => nodes[nodes.Count - 1].Type;
                 switch (astNode)
                 {
                     case BindingExpressionGrammar.EmptyExpressionNode _:
@@ -79,78 +153,108 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
                         transformNodes.Add(new XamlIlNotPathElementNode(context.Configuration.WellKnownTypes.Boolean));
                         break;
                     case BindingExpressionGrammar.StreamNode _:
-                        IXamlType observableType;
-                        if (targetType.GenericTypeDefinition?.Equals(context.Configuration.TypeSystem.FindType("System.IObservable`1")) == true)
                         {
-                            observableType = targetType;
-                        }
-                        else
-                        {
-                            observableType = targetType.GetAllInterfaces().FirstOrDefault(i => i.GenericTypeDefinition?.Equals(context.Configuration.TypeSystem.FindType("System.IObservable`1")) ?? false);
-                        }
-
-                        if (observableType != null)
-                        {
-                            nodes.Add(new XamlIlStreamObservablePathElementNode(observableType.GenericArguments[0]));
-                            break;
-                        }
-                        bool foundTask = false;
-                        for (var currentType = targetType; currentType != null; currentType = currentType.BaseType)
-                        {
-                            if (currentType.GenericTypeDefinition.Equals(context.Configuration.TypeSystem.GetType("System.Threading.Tasks.Task`1")))
+                            IXamlType targetType = targetTypeResolver();
+                            IXamlType? observableType;
+                            var observableOfT = context.GetAvaloniaTypes().IObservableOfT;
+                            if (targetType.GenericTypeDefinition?.Equals(observableOfT) == true)
                             {
-                                foundTask = true;
-                                nodes.Add(new XamlIlStreamTaskPathElementNode(currentType.GenericArguments[0]));
+                                observableType = targetType;
+                            }
+                            else
+                            {
+                                observableType = targetType.GetAllInterfaces().FirstOrDefault(i => i.GenericTypeDefinition?.Equals(observableOfT) ?? false);
+                            }
+
+                            if (observableType != null)
+                            {
+                                nodes.Add(new XamlIlStreamObservablePathElementNode(observableType.GenericArguments[0]));
                                 break;
                             }
+
+                            bool foundTask = false;
+                            var taskType = context.GetAvaloniaTypes().TaskOfT;
+
+                            for (var currentType = targetType; currentType != null; currentType = currentType.BaseType)
+                            {
+                                if (currentType.GenericTypeDefinition?.Equals(taskType) == true)
+                                {
+                                    foundTask = true;
+                                    nodes.Add(new XamlIlStreamTaskPathElementNode(currentType.GenericArguments[0]));
+                                    break;
+                                }
+                            }
+                            if (foundTask)
+                            {
+                                break;
+                            }
+                            throw new XamlX.XamlTransformException($"Compiled bindings do not support stream bindings for objects of type {targetType.FullName}.", lineInfo);
                         }
-                        if (foundTask)
+                    case BindingExpressionGrammar.PropertyNameNode propName:
                         {
+                            IXamlType targetType = targetTypeResolver();
+
+                            if (targetType.IsNullable())
+                            {
+                                // C# looks a ?. member up on T. Without ?., fall back to T only when Nullable<T> lacks the member.
+                                if (propName.AcceptsNull || !HasMember(targetType, propName.PropertyName))
+                                    targetType = targetType.GenericArguments[0];
+                            }
+
+                            var avaloniaPropertyFieldNameMaybe = propName.PropertyName + "Property";
+                            var avaloniaPropertyFieldMaybe = targetType.GetAllFields().FirstOrDefault(f =>
+                                f.IsStatic && f.IsPublic && f.Name == avaloniaPropertyFieldNameMaybe);
+
+                            if (avaloniaPropertyFieldMaybe != null)
+                            {
+                                var isDataContextProperty = avaloniaPropertyFieldMaybe.Name == "DataContextProperty" && Equals(avaloniaPropertyFieldMaybe.DeclaringType, context.GetAvaloniaTypes().StyledElement);
+                                var propertyType = isDataContextProperty
+                                    ? (nodes.LastOrDefault() as IXamlIlBindingPathNodeWithDataContextType)?.DataContextType
+                                    : null;
+                                propertyType ??= XamlIlAvaloniaPropertyHelper.GetAvaloniaPropertyType(avaloniaPropertyFieldMaybe, context.GetAvaloniaTypes(), lineInfo);
+
+                                nodes.Add(new XamlIlAvaloniaPropertyPropertyPathElementNode(avaloniaPropertyFieldMaybe, propertyType, propName.AcceptsNull));
+                            }
+                            else if (GetAllDefinedProperties(targetType).FirstOrDefault(p => p.Name == propName.PropertyName) is IXamlProperty clrProperty)
+                            {
+                                nodes.Add(new XamlIlClrPropertyPathElementNode(clrProperty, propName.AcceptsNull));
+                            }
+                            else if (GetAllDefinedMethods(targetType)
+                                         .Where(p => p.Name == propName.PropertyName)
+                                         .ToArray()
+                                     is { Length: > 0 } methodCandidates)
+                            {
+                                var candidate = GetBestCommandMethod(methodCandidates, propName.PropertyName, targetType);
+                                nodes.Add(new XamlIlClrMethodPathElementNode(candidate, context.Configuration.WellKnownTypes.Delegate, propName.AcceptsNull));
+                            }
+                            else
+                            {
+                                throw new XamlX.XamlTransformException($"Unable to resolve property or method of name '{propName.PropertyName}' on type '{targetType}'.", lineInfo);
+                            }
                             break;
                         }
-                        throw new XamlX.XamlParseException($"Compiled bindings do not support stream bindings for objects of type {targetType.FullName}.", lineInfo);
-                    case BindingExpressionGrammar.PropertyNameNode propName:
-                        var avaloniaPropertyFieldNameMaybe = propName.PropertyName + "Property";
-                        var avaloniaPropertyFieldMaybe = targetType.GetAllFields().FirstOrDefault(f =>
-                            f.IsStatic && f.IsPublic && f.Name == avaloniaPropertyFieldNameMaybe);
-
-                        if (avaloniaPropertyFieldMaybe != null)
-                        {
-                            nodes.Add(new XamlIlAvaloniaPropertyPropertyPathElementNode(avaloniaPropertyFieldMaybe,
-                                XamlIlAvaloniaPropertyHelper.GetAvaloniaPropertyType(avaloniaPropertyFieldMaybe, context.GetAvaloniaTypes(), lineInfo)));
-                        }
-                        else
-                        {
-                            var clrProperty = GetAllDefinedProperties(targetType).FirstOrDefault(p => p.Name == propName.PropertyName);
-
-                            if (clrProperty is null)
-                            {
-                                throw new XamlX.XamlParseException($"Unable to resolve property of name '{propName.PropertyName}' on type '{targetType}'.", lineInfo);
-                            }
-                            nodes.Add(new XamlIlClrPropertyPathElementNode(clrProperty));
-                        }
-                        break;
                     case BindingExpressionGrammar.IndexerNode indexer:
                         {
+                            IXamlType targetType = targetTypeResolver();
                             if (targetType.IsArray)
                             {
                                 nodes.Add(new XamlIlArrayIndexerPathElementNode(targetType, indexer.Arguments, lineInfo));
                                 break;
                             }
 
-                            IXamlProperty property = null;
+                            IXamlProperty? property = null;
                             foreach (var currentType in TraverseTypeHierarchy(targetType))
                             {
                                 var defaultMemberAttribute = currentType.CustomAttributes.FirstOrDefault(x => x.Type.Namespace == "System.Reflection" && x.Type.Name == "DefaultMemberAttribute");
                                 if (defaultMemberAttribute != null)
                                 {
-                                    property = currentType.GetAllProperties().FirstOrDefault(x => x.Name == (string)defaultMemberAttribute.Parameters[0]);
+                                    property = currentType.GetAllProperties().FirstOrDefault(x => x.Name == (string)defaultMemberAttribute.Parameters[0]!);
                                     break;
                                 }
                             }
                             if (property is null)
                             {
-                                throw new XamlX.XamlParseException($"The type '${targetType}' does not have an indexer.", lineInfo);
+                                throw new XamlX.XamlTransformException($"The type '${targetType}' does not have an indexer.", lineInfo);
                             }
 
                             IEnumerable<IXamlType> parameters = property.IndexerParameters;
@@ -161,8 +265,8 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
                             {
                                 var textNode = new XamlAstTextNode(lineInfo, indexer.Arguments[currentParamIndex], type: context.Configuration.WellKnownTypes.String);
                                 if (!XamlTransformHelpers.TryGetCorrectlyTypedValue(context, textNode,
-                                        param, out var converted))
-                                    throw new XamlX.XamlParseException(
+                                        property.CustomAttributes, param, out var converted))
+                                    throw new XamlX.XamlTransformException(
                                         $"Unable to convert indexer parameter value of '{indexer.Arguments[currentParamIndex]}' to {param.GetFqn()}",
                                         textNode);
 
@@ -170,85 +274,123 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
                                 currentParamIndex++;
                             }
 
-                            bool isNotifyingCollection = targetType.GetAllInterfaces().Any(i => i.FullName == "System.Collections.Specialized.INotifyCollectionChanged");
+                            bool isNotifyingCollection = targetType.GetAllInterfaces().Any(i => i.Is("System.Collections.Specialized", "INotifyCollectionChanged"));
 
                             nodes.Add(new XamlIlClrIndexerPathElementNode(property, values, string.Join(",", indexer.Arguments), isNotifyingCollection));
                             break;
                         }
                     case BindingExpressionGrammar.AttachedPropertyNameNode attachedProp:
                         var avaloniaPropertyFieldName = attachedProp.PropertyName + "Property";
-                        var avaloniaPropertyField = GetType(attachedProp.Namespace, attachedProp.TypeName).GetAllFields().FirstOrDefault(f =>
+                        var propertyOwnerType = GetType(attachedProp.Namespace, attachedProp.TypeName);
+                        var avaloniaPropertyField = propertyOwnerType.GetAllFields().FirstOrDefault(f =>
                             f.IsStatic && f.IsPublic && f.Name == avaloniaPropertyFieldName);
+
+                        if (avaloniaPropertyField is null)
+                        {
+                            throw new XamlTransformException(
+                                $"Unable to find {avaloniaPropertyFieldName} field on type {propertyOwnerType.GetFullName()}",
+                                lineInfo);
+                        }
+
                         nodes.Add(new XamlIlAvaloniaPropertyPropertyPathElementNode(avaloniaPropertyField,
-                            XamlIlAvaloniaPropertyHelper.GetAvaloniaPropertyType(avaloniaPropertyField, context.GetAvaloniaTypes(), lineInfo)));
+                            XamlIlAvaloniaPropertyHelper.GetAvaloniaPropertyType(avaloniaPropertyField, context.GetAvaloniaTypes(), lineInfo),
+                            attachedProp.AcceptsNull));
                         break;
                     case BindingExpressionGrammar.SelfNode _:
-                        nodes.Add(new SelfPathElementNode(targetType));
+                        nodes.Add(new SelfPathElementNode(selfType));
                         break;
                     case VisualAncestorBindingExpressionNode visualAncestor:
                         nodes.Add(new FindVisualAncestorPathElementNode(visualAncestor.Type, visualAncestor.Level));
                         break;
                     case TemplatedParentBindingExpressionNode templatedParent:
-                        var templatedParentField = context.GetAvaloniaTypes().StyledElement.GetAllFields()
-                            .FirstOrDefault(f => f.IsStatic && f.IsPublic && f.Name == "TemplatedParentProperty");
-                        nodes.Add(new XamlIlAvaloniaPropertyPropertyPathElementNode(
-                            templatedParentField,
-                            templatedParent.Type));
+                        var templatedParentType = context
+                            .ParentNodes()
+                            .OfType<AvaloniaXamlIlTargetTypeMetadataNode>()
+                            .Where(x => x.ScopeType == AvaloniaXamlIlTargetTypeMetadataNode.ScopeTypes.ControlTemplate)
+                            .FirstOrDefault()?.TargetType;
+
+                        if (templatedParentType is null)
+                        {
+                            throw new XamlTransformException("A binding with a TemplatedParent RelativeSource has to be in a ControlTemplate.", lineInfo);
+                        }
+
+                        nodes.Add(new TemplatedParentPathElementNode(templatedParentType.GetClrType()));
                         break;
                     case BindingExpressionGrammar.AncestorNode ancestor:
-                        if (ancestor.Namespace is null && ancestor.TypeName is null)
-                        {
-                            var styledElementType = context.GetAvaloniaTypes().StyledElement;
-                            var ancestorType = context
-                                .ParentNodes()
-                                .OfType<XamlAstConstructableObjectNode>()
-                                .Where(x => styledElementType.IsAssignableFrom(x.Type.GetClrType()))
-                                .Skip(1)
-                                .ElementAtOrDefault(ancestor.Level)
-                                ?.Type.GetClrType();
+                        var styledElement = context.GetAvaloniaTypes().StyledElement;
+                        var ancestorTypeFilter = !(ancestor.Namespace is null && ancestor.TypeName is null) ? GetType(ancestor.Namespace, ancestor.TypeName) : null;
 
-                            if (ancestorType is null)
+                        var ancestorNode = context
+                            .ParentNodes()
+                            .OfType<XamlAstConstructableObjectNode>()
+                            .Where(x => styledElement.IsAssignableFrom(x.Type.GetClrType()))
+                            .Skip(1)
+                            .Where(x => ancestorTypeFilter is not null
+                                ? ancestorTypeFilter.IsAssignableFrom(x.Type.GetClrType()) : true)
+                            .ElementAtOrDefault(ancestor.Level);
+
+                        IXamlType? dataContextType = null;
+                        if (ancestorNode is not null)
+                        {
+                            var isSkipping = true;
+                            foreach (var node in context.ParentNodes())
                             {
-                                throw new XamlX.XamlParseException("Unable to resolve implicit ancestor type based on XAML tree.", lineInfo);
+                                if (node == ancestorNode)
+                                    isSkipping = false;
+                                if (node is AvaloniaNameScopeRegistrationXamlIlNode)
+                                    break;
+                                if (!isSkipping && node is AvaloniaXamlIlDataContextTypeMetadataNode metadataNode)
+                                {
+                                    dataContextType = metadataNode.DataContextType;
+                                    break;
+                                }
                             }
+                        }
 
-                            nodes.Add(new FindAncestorPathElementNode(ancestorType, ancestor.Level));
-                        }
-                        else
+                        // We need actual ancestor for a correct DataContextType,
+                        // but since in current design bindings do a double-work by enumerating the tree,
+                        // we want to keep original ancestor type filter, if it was present.
+                        var bindingAncestorType = ancestorTypeFilter is not null
+                            ? ancestorTypeFilter
+                            : ancestorNode?.Type.GetClrType();
+
+                        if (bindingAncestorType is null)
                         {
-                            nodes.Add(new FindAncestorPathElementNode(GetType(ancestor.Namespace, ancestor.TypeName), ancestor.Level));
+                            throw new XamlX.XamlTransformException("Unable to resolve implicit ancestor type based on XAML tree.", lineInfo);
                         }
+
+                        nodes.Add(new FindAncestorPathElementNode(bindingAncestorType, ancestor.Level, dataContextType));
                         break;
                     case BindingExpressionGrammar.NameNode elementName:
-                        IXamlType elementType = null;
+                        IXamlType? elementType = null, dataType = null;
+                        (elementType, dataType) = ScopeRegistrationFinder.GetTargetType(context.ParentNodes().Last(), elementName.Name) ?? default;
+
                         foreach (var deferredContent in context.ParentNodes().OfType<NestedScopeMetadataNode>())
                         {
-                            elementType = ScopeRegistrationFinder.GetTargetType(deferredContent, elementName.Name);
+                            if (!(elementType is null))
+                            {
+                                break;
+                            }
+
+                            (elementType, dataType) = ScopeRegistrationFinder.GetTargetType(deferredContent, elementName.Name) ?? default;
                             if (!(elementType is null))
                             {
                                 break;
                             }
                         }
-                        if (elementType is null)
-                        {
-                            elementType = ScopeRegistrationFinder.GetTargetType(context.ParentNodes().Last(), elementName.Name);
-                        }
 
                         if (elementType is null)
                         {
-                            throw new XamlX.XamlParseException($"Unable to find element '{elementName.Name}' in the current namescope. Unable to use a compiled binding with a name binding if the name cannot be found at compile time.", lineInfo);
+                            throw new XamlX.XamlTransformException($"Unable to find element '{elementName.Name}' in the current namescope. Unable to use a compiled binding with a name binding if the name cannot be found at compile time.", lineInfo);
                         }
-                        nodes.Add(new ElementNamePathElementNode(elementName.Name, elementType));
-                        break;
-                    case RawSourceBindingExpressionNode rawSource:
-                        nodes.Add(new RawSourcePathElementNode(rawSource.RawSource));
+                        nodes.Add(new ElementNamePathElementNode(elementName.Name, elementType, dataType));
                         break;
                     case BindingExpressionGrammar.TypeCastNode typeCastNode:
                         var castType = GetType(typeCastNode.Namespace, typeCastNode.TypeName);
 
                         if (castType is null)
                         {
-                            throw new XamlX.XamlParseException($"Unable to resolve cast to type {typeCastNode.Namespace}:{typeCastNode.TypeName} based on XAML tree.", lineInfo);
+                            throw new XamlX.XamlTransformException($"Unable to resolve cast to type {typeCastNode.Namespace}:{typeCastNode.TypeName} based on XAML tree.", lineInfo);
                         }
 
                         nodes.Add(new TypeCastPathElementNode(castType));
@@ -258,11 +400,16 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
 
             return new XamlIlBindingPathNode(lineInfo, context.GetAvaloniaTypes().CompiledBindingPath, transformNodes, nodes);
 
-            IXamlType GetType(string ns, string name)
+            IXamlType GetType(string? ns, string? name)
             {
                 return TypeReferenceResolver.ResolveType(context, $"{ns}:{name}", false,
                     lineInfo, true).GetClrType();
             }
+
+            static bool HasMember(IXamlType type, string name) =>
+                type.GetAllFields().Any(f => f.IsStatic && f.IsPublic && f.Name == name + "Property")
+                || GetAllDefinedProperties(type).Any(p => p.Name == name)
+                || GetAllDefinedMethods(type).Any(m => m.Name == name);
 
             static IEnumerable<IXamlProperty> GetAllDefinedProperties(IXamlType type)
             {
@@ -271,6 +418,17 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
                     foreach (var p in t.Properties)
                     {
                         yield return p;
+                    }
+                }
+            }
+
+            static IEnumerable<IXamlMethod> GetAllDefinedMethods(IXamlType type)
+            {
+                foreach (var t in TraverseTypeHierarchy(type))
+                {
+                    foreach (var m in t.Methods)
+                    {
+                        yield return m;
                     }
                 }
             }
@@ -296,6 +454,82 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
                     }
                 }
             }
+
+            // Priority:
+            //  1. One parameter method
+            //    1a. Object parameter (amongst several overloads)
+            //    1b. Single method with one parameter
+            //  2. Zero parameters method
+            IXamlMethod GetBestCommandMethod(IXamlMethod[] candidates, string name, IXamlType targetType)
+            {
+                Debug.Assert(candidates.Length > 0);
+
+                IXamlMethod? zeroParamCandidate = null;
+                HashSet<IXamlMethod>? oneParamCandidates = null;
+
+                foreach (var candidate in candidates)
+                {
+                    Debug.Assert(candidate.Name == name);
+
+                    switch (candidate.Parameters.Count)
+                    {
+                        case 0:
+                            zeroParamCandidate ??= candidate;
+                            break;
+
+                        case 1:
+                            // Object parameter always wins
+                            if (candidate.Parameters[0].Is("System", "Object"))
+                                return candidate;
+
+                            // Our candidates are ordered with the most derived class first:
+                            // By adding the first candidate for a given parameter type, we automatically handle overridden or hidden methods.
+                            oneParamCandidates ??= new HashSet<IXamlMethod>(SingleParameterTypeXamlTypeComparer.Instance);
+                            oneParamCandidates.Add(candidate);
+                            break;
+                    }
+                }
+
+                if (oneParamCandidates is not null)
+                {
+                    Debug.Assert(oneParamCandidates.Count > 0);
+
+                    if (oneParamCandidates.Count == 1)
+                        return oneParamCandidates.First();
+
+                    var parameterTypes = oneParamCandidates
+                        .Select(m => $"'{m.Parameters[0].FullName}'")
+                        .OrderBy(s => s, StringComparer.Ordinal)
+                        .ToArray();
+
+                    throw new XamlTransformException(
+                        $"Unable to resolve method of name '{name}' on type '{targetType}'. " +
+                        $"Found {parameterTypes.Length} overloads accepting one parameter: {string.Join(", ", parameterTypes)}. " +
+                        "Expected either a single overload with one parameter, or an overload accepting System.Object.",
+                        lineInfo);
+                }
+
+                return zeroParamCandidate ?? throw new XamlTransformException(
+                    $"Unable to resolve method of name '{name}' on type '{targetType}'. " +
+                    $"Found {candidates.Length} overloads accepting more than one parameter. " +
+                    $"Expected a method with zero or one parameter.",
+                    lineInfo);
+            }
+        }
+
+        private static void EmitPropertyCall(XamlIlEmitContext context, IXamlILEmitter codeGen, bool acceptsNull)
+        {
+            // By default use the 2-argument overload of CompiledBindingPathBuilder.Property,
+            // unless a "?." null conditional operator appears in the path, in which case use
+            // the 3-parameter version with the `acceptsNull` parameter. This ensures we don't
+            // get a missing method exception if we run against an old version of Avalonia.
+            var types = context.GetAvaloniaTypes();
+            if (acceptsNull)
+                codeGen.Ldc_I4(1);
+
+            codeGen.EmitCall(acceptsNull
+                ? types.CompiledBindingPathBuilderPropertyWithNull
+                : types.CompiledBindingPathBuilderProperty);
         }
 
         class ScopeRegistrationFinder : IXamlAstVisitor
@@ -310,13 +544,20 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
 
             string Name { get; }
 
-            IXamlType TargetType { get; set; }
+            IXamlType? TargetType { get; set; }
+            IXamlType? DataContextType { get; set; }
 
-            public static IXamlType GetTargetType(IXamlAstNode namescopeRoot, string name)
+            public static (IXamlType Target, IXamlType? DataContextType)? GetTargetType(IXamlAstNode namescopeRoot, string name)
             {
+                // If we start from the nested scope - skip it.
+                if (namescopeRoot is NestedScopeMetadataNode scope)
+                {
+                    namescopeRoot = scope.Value;
+                }
+                
                 var finder = new ScopeRegistrationFinder(name);
                 namescopeRoot.Visit(finder);
-                return finder.TargetType;
+                return finder.TargetType is not null ? (finder.TargetType, finder.DataContextType) : null;
             }
 
             void IXamlAstVisitor.Pop()
@@ -339,11 +580,18 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
 
             IXamlAstNode IXamlAstVisitor.Visit(IXamlAstNode node)
             {
-                if (_childScopesStack.Count == 0 && node is AvaloniaNameScopeRegistrationXamlIlNode registration)
+                // Ignore name registrations, if we are inside of the nested namescope.
+                if (_childScopesStack.Count == 0)
                 {
-                    if (registration.Name is XamlAstTextNode text && text.Text == Name)
+                    if (TargetType is null
+                        && node is AvaloniaNameScopeRegistrationXamlIlNode registration
+                        && registration.Name is XamlAstTextNode text && text.Text == Name)
                     {
                         TargetType = registration.TargetType;
+                        DataContextType = _stack
+                            .OfType<AvaloniaXamlIlDataContextTypeMetadataNode>()
+                            .FirstOrDefault()
+                            ?.DataContextType;
                     }
                 }
                 return node;
@@ -357,6 +605,11 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
             void Emit(XamlIlEmitContext context, IXamlILEmitter codeGen);
         }
 
+        interface IXamlIlBindingPathNodeWithDataContextType
+        {
+            IXamlType? DataContextType { get; }
+        }
+
         class XamlIlNotPathElementNode : IXamlIlBindingPathElementNode
         {
             public XamlIlNotPathElementNode(IXamlType boolType)
@@ -368,7 +621,7 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
 
             public void Emit(XamlIlEmitContext context, IXamlILEmitter codeGen)
             {
-                codeGen.EmitCall(context.GetAvaloniaTypes().CompiledBindingPathBuilder.FindMethod(m => m.Name == "Not"));
+                codeGen.EmitCall(context.GetAvaloniaTypes().CompiledBindingPathBuilder.GetMethod(m => m.Name == "Not"));
             }
         }
 
@@ -383,7 +636,7 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
 
             public void Emit(XamlIlEmitContext context, IXamlILEmitter codeGen)
             {
-                codeGen.EmitCall(context.GetAvaloniaTypes().CompiledBindingPathBuilder.FindMethod(m => m.Name == "StreamObservable").MakeGenericMethod(new[] { Type }));
+                codeGen.EmitCall(context.GetAvaloniaTypes().CompiledBindingPathBuilder.GetMethod(m => m is { Name: "StreamObservable", IsGenericMethod: true }).MakeGenericMethod(new[] { Type }));
             }
         }
 
@@ -398,7 +651,7 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
 
             public void Emit(XamlIlEmitContext context, IXamlILEmitter codeGen)
             {
-                codeGen.EmitCall(context.GetAvaloniaTypes().CompiledBindingPathBuilder.FindMethod(m => m.Name == "StreamTask").MakeGenericMethod(new[] { Type }));
+                codeGen.EmitCall(context.GetAvaloniaTypes().CompiledBindingPathBuilder.GetMethod(m => m is { Name: "StreamTask", IsGenericMethod: true }).MakeGenericMethod(new[] { Type }));
             }
         }
 
@@ -413,27 +666,29 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
 
             public void Emit(XamlIlEmitContext context, IXamlILEmitter codeGen)
             {
-                codeGen.EmitCall(context.GetAvaloniaTypes().CompiledBindingPathBuilder.FindMethod(m => m.Name == "Self"));
+                codeGen.EmitCall(context.GetAvaloniaTypes().CompiledBindingPathBuilder.GetMethod(m => m.Name == "Self"));
             }
         }
 
-        class FindAncestorPathElementNode : IXamlIlBindingPathElementNode
+        class FindAncestorPathElementNode : IXamlIlBindingPathElementNode, IXamlIlBindingPathNodeWithDataContextType
         {
             private readonly int _level;
 
-            public FindAncestorPathElementNode(IXamlType ancestorType, int level)
+            public FindAncestorPathElementNode(IXamlType ancestorType, int level, IXamlType? dataContextType)
             {
                 Type = ancestorType;
                 _level = level;
+                DataContextType = dataContextType;
             }
 
             public IXamlType Type { get; }
+            public IXamlType? DataContextType { get; }
 
             public void Emit(XamlIlEmitContext context, IXamlILEmitter codeGen)
             {
                 codeGen.Ldtype(Type)
                     .Ldc_I4(_level)
-                    .EmitCall(context.GetAvaloniaTypes().CompiledBindingPathBuilder.FindMethod(m => m.Name == "Ancestor"));
+                    .EmitCall(context.GetAvaloniaTypes().CompiledBindingPathBuilder.GetMethod(m => m.Name == "Ancestor"));
             }
         }
 
@@ -453,21 +708,23 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
             {
                 codeGen.Ldtype(Type)
                     .Ldc_I4(_level)
-                    .EmitCall(context.GetAvaloniaTypes().CompiledBindingPathBuilder.FindMethod(m => m.Name == "VisualAncestor"));
+                    .EmitCall(context.GetAvaloniaTypes().CompiledBindingPathBuilder.GetMethod(m => m.Name == "VisualAncestor"));
             }
         }
 
-        class ElementNamePathElementNode : IXamlIlBindingPathElementNode
+        class ElementNamePathElementNode : IXamlIlBindingPathElementNode, IXamlIlBindingPathNodeWithDataContextType
         {
             private readonly string _name;
 
-            public ElementNamePathElementNode(string name, IXamlType elementType)
+            public ElementNamePathElementNode(string name, IXamlType elementType, IXamlType? dataType)
             {
                 _name = name;
                 Type = elementType;
+                DataContextType = dataType;
             }
 
             public IXamlType Type { get; }
+            public IXamlType? DataContextType { get; }
 
             public void Emit(XamlIlEmitContext context, IXamlILEmitter codeGen)
             {
@@ -478,18 +735,36 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
                     .Ldloc(context.ContextLocal)
                     .Ldfld(scopeField)
                     .Ldstr(_name)
-                    .EmitCall(context.GetAvaloniaTypes().CompiledBindingPathBuilder.FindMethod(m => m.Name == "ElementName"));
+                    .EmitCall(context.GetAvaloniaTypes().CompiledBindingPathBuilder.GetMethod(m => m.Name == "ElementName"));
+            }
+        }
+
+        class TemplatedParentPathElementNode : IXamlIlBindingPathElementNode
+        {
+            public TemplatedParentPathElementNode(IXamlType elementType)
+            {
+                Type = elementType;
+            }
+
+            public IXamlType Type { get; }
+
+            public void Emit(XamlIlEmitContext context, IXamlILEmitter codeGen)
+            {
+                codeGen
+                    .EmitCall(context.GetAvaloniaTypes().CompiledBindingPathBuilder.GetMethod(m => m.Name == "TemplatedParent"));
             }
         }
 
         class XamlIlAvaloniaPropertyPropertyPathElementNode : IXamlIlBindingPathElementNode
         {
             private readonly IXamlField _field;
+            private readonly bool _acceptsNull;
 
-            public XamlIlAvaloniaPropertyPropertyPathElementNode(IXamlField field, IXamlType propertyType)
+            public XamlIlAvaloniaPropertyPropertyPathElementNode(IXamlField field, IXamlType propertyType, bool acceptsNull)
             {
                 _field = field;
                 Type = propertyType;
+                _acceptsNull = acceptsNull;
             }
 
             public void Emit(XamlIlEmitContext context, IXamlILEmitter codeGen)
@@ -497,8 +772,8 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
                 codeGen.Ldsfld(_field);
                 context.Configuration.GetExtra<XamlIlPropertyInfoAccessorFactoryEmitter>()
                     .EmitLoadAvaloniaPropertyAccessorFactory(context, codeGen);
-                codeGen.EmitCall(context.GetAvaloniaTypes()
-                    .CompiledBindingPathBuilder.FindMethod(m => m.Name == "Property"));
+
+                EmitPropertyCall(context, codeGen, _acceptsNull);
             }
 
             public IXamlType Type { get; }
@@ -507,26 +782,200 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
         class XamlIlClrPropertyPathElementNode : IXamlIlBindingPathElementNode
         {
             private readonly IXamlProperty _property;
+            private readonly bool _acceptsNull;
 
-            public XamlIlClrPropertyPathElementNode(IXamlProperty property)
+            public XamlIlClrPropertyPathElementNode(IXamlProperty property, bool acceptsNull)
             {
                 _property = property;
+                _acceptsNull = acceptsNull;
             }
 
+            public IXamlProperty Property => _property;
+
+            public bool EmitTyped { get; set; }
+
+            [UnconditionalSuppressMessage("Trimming", "IL2122", Justification = TrimmingMessages.TypesInCoreOrAvaloniaAssembly)]
             public void Emit(XamlIlEmitContext context, IXamlILEmitter codeGen)
             {
+                if (EmitTyped)
+                {
+                    var types = context.GetAvaloniaTypes();
+                    var sourceType = _property.Getter?.DeclaringType ?? _property.Setter!.DeclaringType;
+                    var valueType = _property.PropertyType;
+
+                    context.Configuration.GetExtra<XamlIlClrPropertyInfoEmitter>()
+                        .EmitTyped(context, codeGen, _property);
+
+                    context.Configuration.GetExtra<XamlIlPropertyInfoAccessorFactoryEmitter>()
+                        .EmitLoadInpcPropertyAccessorFactory(context, codeGen);
+
+                    codeGen.Ldc_I4(_acceptsNull ? 1 : 0);
+
+                    var typedPropertyMethod = types.CompiledBindingPathBuilder.GetMethod(m =>
+                        m is { Name: "Property", IsGenericMethod: true } &&
+                        m.Parameters.Count == 3);
+                    codeGen.EmitCall(typedPropertyMethod.MakeGenericMethod(new[] { sourceType, valueType }));
+                    return;
+                }
+
                 context.Configuration.GetExtra<XamlIlClrPropertyInfoEmitter>()
                     .Emit(context, codeGen, _property);
 
                 context.Configuration.GetExtra<XamlIlPropertyInfoAccessorFactoryEmitter>()
                     .EmitLoadInpcPropertyAccessorFactory(context, codeGen);
 
-                codeGen
-                    .EmitCall(context.GetAvaloniaTypes()
-                        .CompiledBindingPathBuilder.FindMethod(m => m.Name == "Property"));
+                EmitPropertyCall(context, codeGen, _acceptsNull);
             }
 
-            public IXamlType Type => _property.Getter?.ReturnType ?? _property.Setter?.Parameters[0];
+            public IXamlType Type => _property.PropertyType;
+        }
+
+        class XamlIlClrMethodPathElementNode : IXamlIlBindingPathElementNode
+        {
+            private readonly bool _acceptsNull;
+
+            public XamlIlClrMethodPathElementNode(IXamlMethod method, IXamlType systemDelegateType, bool acceptsNull)
+            {
+                Method = method;
+                Type = systemDelegateType;
+                _acceptsNull = acceptsNull;
+            }
+            public IXamlMethod Method { get; }
+
+            public IXamlType Type { get; }
+
+            [UnconditionalSuppressMessage("Trimming", "IL2122", Justification = TrimmingMessages.TypesInCoreOrAvaloniaAssembly)]
+            [UnconditionalSuppressMessage("Trimming", "IL2062", Justification = "All Action<> and Func<> types are explicitly preserved.")]
+            public void Emit(XamlIlEmitContext context, IXamlILEmitter codeGen)
+            {
+                IXamlTypeBuilder<IXamlILEmitter>? newDelegateTypeBuilder = null;
+                IXamlType specificDelegateType;
+                if (Method.ReturnType == context.Configuration.WellKnownTypes.Void && Method.Parameters.Count == 0)
+                {
+                    specificDelegateType = context.Configuration.WellKnownTypes.Action;
+                }
+                else if (Method.ReturnType == context.Configuration.WellKnownTypes.Void && Method.Parameters.Count <= 16)
+                {
+                    specificDelegateType = context.Configuration.WellKnownTypes
+                        .GetActionOfT(Method.Parameters.Count)
+                        .MakeGenericType(Method.Parameters);
+                }
+                else if (Method.Parameters.Count <= 16)
+                {
+                    List<IXamlType> genericParameters = new();
+                    genericParameters.AddRange(Method.Parameters);
+                    genericParameters.Add(Method.ReturnType);
+                    specificDelegateType = context.Configuration.WellKnownTypes
+                        .GetFuncOfT(Method.Parameters.Count + 1)
+                        .MakeGenericType(genericParameters);
+                }
+                else
+                {
+                    // In this case, we need to emit our own delegate type.
+                    string delegateTypeName = context.Configuration.IdentifierGenerator.CreateIdentifierFromPrefix("");
+                    specificDelegateType = newDelegateTypeBuilder = context.DeclaringType.DefineDelegateSubType(
+                        delegateTypeName,
+                        XamlVisibility.Private,
+                        Method.ReturnType,
+                        Method.Parameters);
+                }
+
+                codeGen
+                    .Ldtoken(Method)
+                    .Ldtoken(specificDelegateType);
+
+                // By default use the 2-argument overload of CompiledBindingPathBuilder.Method,
+                // unless a "?." null conditional operator appears in the path, in which case use
+                // the 3-parameter version with the `acceptsNull` parameter. This ensures we don't
+                // get a missing method exception if we run against an old version of Avalonia.
+                var types = context.GetAvaloniaTypes();
+
+                if (_acceptsNull)
+                    codeGen.Ldc_I4(1);
+
+                codeGen.EmitCall(_acceptsNull
+                    ? types.CompiledBindingPathBuilderMethodWithNull
+                    : types.CompiledBindingPathBuilderMethod);
+
+
+                newDelegateTypeBuilder?.CreateType();
+            }
+        }
+
+        class XamlIlClrMethodAsCommandPathElementNode : IXamlIlBindingPathElementNode
+        {
+            private readonly IXamlMethod _executeMethod;
+            private readonly IXamlMethod? _canExecuteMethod;
+            private readonly IReadOnlyList<string> _dependsOnProperties;
+
+            public XamlIlClrMethodAsCommandPathElementNode(
+                IXamlType iCommandType,
+                IXamlMethod executeMethod,
+                IXamlMethod? canExecuteMethod,
+                IReadOnlyList<string> dependsOnProperties)
+            {
+                Type = iCommandType;
+                _executeMethod = executeMethod;
+                _canExecuteMethod = canExecuteMethod;
+                _dependsOnProperties = dependsOnProperties;
+            }
+
+            public IXamlType Type { get; }
+
+            [UnconditionalSuppressMessage("Trimming", "IL2122", Justification = TrimmingMessages.TypesInCoreOrAvaloniaAssembly)]
+            public void Emit(XamlIlEmitContext context, IXamlILEmitter codeGen)
+            {
+                var trampolineBuilder = context.Configuration.GetExtra<XamlIlTrampolineBuilder>();
+                var objectType = context.Configuration.WellKnownTypes.Object;
+                codeGen
+                    .Ldstr(_executeMethod.Name)
+                    .Ldnull()
+                    .Ldftn(trampolineBuilder.EmitCommandExecuteTrampoline(context, _executeMethod))
+                    .Newobj(context.Configuration.WellKnownTypes.GetActionOfT(2)
+                        .MakeGenericType(objectType, objectType)
+                        .GetConstructor(new() { objectType, context.Configuration.WellKnownTypes.IntPtr }));
+
+                if (_canExecuteMethod is null)
+                {
+                    codeGen.Ldnull();
+                }
+                else
+                {
+                    codeGen
+                        .Ldnull()
+                        .Ldftn(trampolineBuilder.EmitCommandCanExecuteTrampoline(context, _canExecuteMethod))
+                        .Newobj(context.Configuration.TypeSystem.WellKnownTypes.GetFuncOfT(3)
+                            .MakeGenericType(objectType, objectType, context.Configuration.WellKnownTypes.Boolean)
+                            .GetConstructor(new() { objectType, context.Configuration.WellKnownTypes.IntPtr }));
+                }
+
+                if (_dependsOnProperties is { Count:> 0 })
+                {
+                    using var dependsOnPropertiesArray = context.GetLocalOfType(context.Configuration.WellKnownTypes.String.MakeArrayType(1));
+                    codeGen
+                        .Ldc_I4(_dependsOnProperties.Count)
+                        .Newarr(context.Configuration.WellKnownTypes.String)
+                        .Stloc(dependsOnPropertiesArray.Local);
+
+                    for (int i = 0; i < _dependsOnProperties.Count; i++)
+                    {
+                        codeGen
+                            .Ldloc(dependsOnPropertiesArray.Local)
+                            .Ldc_I4(i)
+                            .Ldstr(_dependsOnProperties[i])
+                            .Stelem_ref();
+                    }
+                    codeGen.Ldloc(dependsOnPropertiesArray.Local);
+                }
+                else
+                {
+                    codeGen.Ldnull();
+                }
+
+                codeGen
+                    .EmitCall(context.GetAvaloniaTypes()
+                        .CompiledBindingPathBuilder.GetMethod(m => m.Name == "Command"));
+            }
         }
 
         class XamlIlClrIndexerPathElementNode : IXamlIlBindingPathElementNode
@@ -544,9 +993,10 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
                 _isNotifyingCollection = isNotifyingCollection;
             }
 
+            [UnconditionalSuppressMessage("Trimming", "IL2122", Justification = TrimmingMessages.TypesInCoreOrAvaloniaAssembly)]
             public void Emit(XamlIlEmitContext context, IXamlILEmitter codeGen)
             {
-                var intType = context.Configuration.TypeSystem.GetType("System.Int32");
+                var intType = context.Configuration.TypeSystem.WellKnownTypes.Int32;
                 context.Configuration.GetExtra<XamlIlClrPropertyInfoEmitter>()
                     .Emit(context, codeGen, _property, _values, _indexerKey);
 
@@ -564,11 +1014,10 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
                         .EmitLoadInpcPropertyAccessorFactory(context, codeGen);
                 }
 
-                codeGen.EmitCall(context.GetAvaloniaTypes()
-                    .CompiledBindingPathBuilder.FindMethod(m => m.Name == "Property"));
+                EmitPropertyCall(context, codeGen, acceptsNull: false);
             }
 
-            public IXamlType Type => _property.Getter?.ReturnType ?? _property.Setter?.Parameters[0];
+            public IXamlType Type => _property.PropertyType;
         }
 
         class XamlIlArrayIndexerPathElementNode : IXamlIlBindingPathElementNode
@@ -584,15 +1033,16 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
                 {
                     if (!int.TryParse(item, out var index))
                     {
-                        throw new XamlX.XamlParseException($"Unable to convert '{item}' to an integer.", lineInfo.Line, lineInfo.Position);
+                        throw new XamlX.XamlTransformException($"Unable to convert '{item}' to an integer.", lineInfo);
                     }
                     _values.Add(index);
                 }
             }
 
+            [UnconditionalSuppressMessage("Trimming", "IL2122", Justification = TrimmingMessages.TypesInCoreOrAvaloniaAssembly)]
             public void Emit(XamlIlEmitContext context, IXamlILEmitter codeGen)
             {
-                var intType = context.Configuration.TypeSystem.GetType("System.Int32");
+                var intType = context.Configuration.TypeSystem.WellKnownTypes.Int32;
                 var indices = codeGen.DefineLocal(intType.MakeArrayType(1));
                 codeGen.Ldc_I4(_values.Count)
                     .Newarr(intType)
@@ -608,32 +1058,10 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
                 codeGen.Ldloc(indices)
                     .Ldtype(Type)
                     .EmitCall(context.GetAvaloniaTypes()
-                    .CompiledBindingPathBuilder.FindMethod(m => m.Name == "ArrayElement"));
+                    .CompiledBindingPathBuilder.GetMethod(m => m.Name == "ArrayElement"));
             }
 
-            public IXamlType Type => _arrayType.ArrayElementType;
-        }
-
-        class RawSourcePathElementNode : XamlAstNode, IXamlIlBindingPathElementNode
-        {
-            private readonly IXamlAstValueNode _rawSource;
-
-            public RawSourcePathElementNode(IXamlAstValueNode rawSource)
-                : base(rawSource)
-            {
-                _rawSource = rawSource;
-
-            }
-
-            public IXamlType Type => _rawSource.Type.GetClrType();
-
-            public void Emit(XamlIlEmitContext context, IXamlILEmitter codeGen)
-            {
-                context.Emit(_rawSource, codeGen, Type);
-                codeGen
-                    .EmitCall(context.GetAvaloniaTypes()
-                    .CompiledBindingPathBuilder.FindMethod(m => m.Name == "SetRawSource"));
-            }
+            public IXamlType Type => _arrayType.ArrayElementType!;
         }
 
         class TypeCastPathElementNode : IXamlIlBindingPathElementNode
@@ -647,14 +1075,13 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
 
             public void Emit(XamlIlEmitContext context, IXamlILEmitter codeGen)
             {
-                codeGen.EmitCall(context.GetAvaloniaTypes().CompiledBindingPathBuilder.FindMethod(m => m.Name == "TypeCast").MakeGenericMethod(new[] { Type }));
+                codeGen.EmitCall(context.GetAvaloniaTypes().CompiledBindingPathBuilder.GetMethod(m => m is { Name: "TypeCast", IsGenericMethod: true }).MakeGenericMethod(new[] { Type }));
             }
         }
 
-        class XamlIlBindingPathNode : XamlAstNode, IXamlIlBindingPathNode, IXamlAstEmitableNode<IXamlILEmitter, XamlILNodeEmitResult>
+        class XamlIlBindingPathNode : XamlAstNode, IXamlIlBindingPathNode, IXamlAstLocalsEmitableNode<IXamlILEmitter, XamlILNodeEmitResult>
         {
             private readonly List<IXamlIlBindingPathElementNode> _transformElements;
-            private readonly List<IXamlIlBindingPathElementNode> _elements;
 
             public XamlIlBindingPathNode(IXamlLineInfo lineInfo,
                 IXamlType bindingPathType,
@@ -663,33 +1090,64 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
             {
                 Type = new XamlAstClrTypeReference(lineInfo, bindingPathType, false);
                 _transformElements = transformElements;
-                _elements = elements;
+                Elements = elements;
             }
 
-            public IXamlType BindingResultType
-                => _transformElements.Count > 0
-                    ? _transformElements[0].Type
-                    : _elements[_elements.Count - 1].Type;
+            public IXamlType BindingResultType =>
+                _transformElements.FirstOrDefault()?.Type
+                    ?? Elements.LastOrDefault()?.Type
+                    ?? XamlPseudoType.Unknown;
 
             public IXamlAstTypeReference Type { get; }
 
+            public List<IXamlIlBindingPathElementNode> Elements { get; }
+
+            [UnconditionalSuppressMessage("Trimming", "IL2122", Justification = TrimmingMessages.TypesInCoreOrAvaloniaAssembly)]
             public XamlILNodeEmitResult Emit(XamlIlEmitContext context, IXamlILEmitter codeGen)
             {
                 var types = context.GetAvaloniaTypes();
-                codeGen.Newobj(types.CompiledBindingPathBuilder.FindConstructor());
+
+                TryEnableTypedEmission(_transformElements, Elements);
+
+                codeGen.Newobj(types.CompiledBindingPathBuilder.GetConstructor());
 
                 foreach (var transform in _transformElements)
                 {
                     transform.Emit(context, codeGen);
                 }
 
-                foreach (var element in _elements)
+                foreach (var element in Elements)
                 {
                     element.Emit(context, codeGen);
                 }
 
-                codeGen.EmitCall(types.CompiledBindingPathBuilder.FindMethod(m => m.Name == "Build"));
+                codeGen.EmitCall(types.CompiledBindingPathBuilder.GetMethod(m => m.Name == "Build"));
                 return XamlILNodeEmitResult.Type(0, types.CompiledBindingPath);
+            }
+
+            private static void TryEnableTypedEmission(
+                List<IXamlIlBindingPathElementNode> transformElements,
+                List<IXamlIlBindingPathElementNode> elements)
+            {
+                if (transformElements.Count != 0)
+                    return;
+                if (elements.Count != 1)
+                    return;
+                if (elements[0] is not XamlIlClrPropertyPathElementNode clr)
+                    return;
+
+                var property = clr.Property;
+                var declaringType = property.Getter?.DeclaringType ?? property.Setter?.DeclaringType;
+
+                // TypedBindingExpression<TSource, TValue> requires TSource : class.
+                if (declaringType is null || declaringType.IsValueType)
+                    return;
+
+                // We need an instance getter so the source value can be read.
+                if (property.Getter is null || property.Getter.IsStatic)
+                    return;
+
+                clr.EmitTyped = true;
             }
 
             public override void VisitChildren(IXamlAstVisitor visitor)
@@ -701,13 +1159,33 @@ namespace Avalonia.Markup.Xaml.XamlIl.CompilerExtensions
                         _transformElements[i] = (IXamlIlBindingPathElementNode)ast.Visit(visitor);
                     }
                 }
-                for (int i = 0; i < _elements.Count; i++)
+                for (int i = 0; i < Elements.Count; i++)
                 {
-                    if (_elements[i] is IXamlAstNode ast)
+                    if (Elements[i] is IXamlAstNode ast)
                     {
-                        _elements[i] = (IXamlIlBindingPathElementNode)ast.Visit(visitor);
+                        Elements[i] = (IXamlIlBindingPathElementNode)ast.Visit(visitor);
                     }
                 }
+            }
+        }
+
+        private sealed class SingleParameterTypeXamlTypeComparer : IEqualityComparer<IXamlMethod>
+        {
+            public static SingleParameterTypeXamlTypeComparer Instance { get; } = new();
+
+            public bool Equals(IXamlMethod? x, IXamlMethod? y)
+            {
+                Debug.Assert(x is { Parameters.Count: 1 });
+                Debug.Assert(y is { Parameters.Count: 1 });
+
+                return x!.Parameters[0].Equals(y!.Parameters[0]);
+            }
+
+            public int GetHashCode(IXamlMethod obj)
+            {
+                Debug.Assert(obj.Parameters.Count == 1);
+
+                return obj.Parameters[0].GetHashCode();
             }
         }
     }

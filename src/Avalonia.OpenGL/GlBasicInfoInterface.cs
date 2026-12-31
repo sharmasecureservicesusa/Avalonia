@@ -2,46 +2,33 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
-using Avalonia.Platform.Interop;
+using Avalonia.SourceGenerator;
 
 namespace Avalonia.OpenGL
 {
-    public class GlBasicInfoInterface : GlBasicInfoInterface<object>
+    public unsafe partial class GlBasicInfoInterface
     {
-        public GlBasicInfoInterface(Func<string, IntPtr> getProcAddress) : base(getProcAddress, null)
+        public GlBasicInfoInterface(Func<string, IntPtr> getProcAddress)
         {
+            Initialize(getProcAddress);
         }
-
-        public GlBasicInfoInterface(Func<Utf8Buffer, IntPtr> nativeGetProcAddress) : base(nativeGetProcAddress, null)
-        {
-        }
-        
-        public delegate void GlGetIntegerv(int name, out int rv);
-        public delegate IntPtr GlGetString(int v);
-        public delegate IntPtr GlGetStringi(int v, int v1);
-    }
     
-    public class GlBasicInfoInterface<TContextInfo> : GlInterfaceBase<TContextInfo>
-    {
-        public GlBasicInfoInterface(Func<string, IntPtr> getProcAddress, TContextInfo context) : base(getProcAddress, context)
-        {
-        }
+        [GetProcAddress("glGetIntegerv")]
+        public partial void GetIntegerv(int name, out int rv);
+    
+        [GetProcAddress("glGetFloatv")]
+        public partial void GetFloatv(int name, out float rv);
 
-        public GlBasicInfoInterface(Func<Utf8Buffer, IntPtr> nativeGetProcAddress, TContextInfo context) : base(nativeGetProcAddress, context)
-        {
-        }
-        
-        [GlEntryPoint("glGetIntegerv")]
-        public GlBasicInfoInterface.GlGetIntegerv GetIntegerv { get; }
-        
-        
-        [GlEntryPoint("glGetString")]
-        public GlBasicInfoInterface.GlGetString GetStringNative { get; }
-        
-        [GlEntryPoint("glGetStringi")]
-        public GlBasicInfoInterface.GlGetStringi GetStringiNative { get; }
+        [GetProcAddress("glGetString")]
+        public partial IntPtr GetStringNative(int v);
 
-        public string GetString(int v)
+        [GetProcAddress("glGetStringi")]
+        public partial IntPtr GetStringiNative(int v, int v1);
+
+        [GetProcAddress("glGetError")]
+        public partial int GetError();
+
+        public string? GetString(int v)
         {
             var ptr = GetStringNative(v);
             if (ptr != IntPtr.Zero)
@@ -49,7 +36,7 @@ namespace Avalonia.OpenGL
             return null;
         }
         
-        public string GetString(int v, int index)
+        public string? GetString(int v, int index)
         {
             var ptr = GetStringiNative(v, index);
             if (ptr != IntPtr.Zero)
@@ -59,13 +46,29 @@ namespace Avalonia.OpenGL
 
         public List<string> GetExtensions()
         {
+            // On some (generally older) versions of OpenGL, GL_EXTENSIONS is a space-separated list of available extensions.
+            // For example:
+            // https://learn.microsoft.com/en-us/windows/win32/opengl/glgetstring
+            // https://docs.gl/gl2/glGetString
+            // https://registry.khronos.org/OpenGL-Refpages/es3.0/html/glGetString.xhtml
             var sp = GetString(GlConsts.GL_EXTENSIONS);
             if (sp != null)
                 return sp.Split(' ').ToList();
+            // The OpenGL version is not such a version.
+            // Consume the GL_INVALID_ENUM error from the GetString call above.
+            GetError();
+
+            // For other (generally newer) versions
             GetIntegerv(GlConsts.GL_NUM_EXTENSIONS, out int count);
             var rv = new List<string>(count);
             for (var c = 0; c < count; c++)
-                rv.Add(GetString(GlConsts.GL_EXTENSIONS, c));
+            {
+                if (GetString(GlConsts.GL_EXTENSIONS, c) is { } extension)
+                {
+                    rv.Add(extension);
+                }
+            }
+
             return rv;
         }
     }

@@ -1,41 +1,45 @@
 ﻿using System;
-using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Chrome;
 using Avalonia.Controls.Platform;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
+using Avalonia.Input.TextInput;
+using Avalonia.Media;
 using Avalonia.Native.Interop;
-using Avalonia.OpenGL;
 using Avalonia.Platform;
-using Avalonia.Platform.Interop;
+using Avalonia.Rendering;
+using MicroCom.Runtime;
 
 namespace Avalonia.Native
 {
-    internal class WindowImpl : WindowBaseImpl, IWindowImpl, ITopLevelImplWithNativeMenuExporter
+    internal class WindowImpl : WindowBaseImpl, IWindowImpl, IMacOSOptionsTopLevelImpl
     {
-        private readonly IAvaloniaNativeFactory _factory;
         private readonly AvaloniaNativePlatformOptions _opts;
-        private readonly AvaloniaNativePlatformOpenGlInterface _glFeature;
-        IAvnWindow _native;
+        private readonly IAvnWindow _native;
         private double _extendTitleBarHeight = -1;
         private DoubleClickHelper _doubleClickHelper;
-        
+        private readonly ITopLevelNativeMenuExporter _nativeMenuExporter;
+        private bool _canResize = true;
+        private bool _canMaximize = true;
+        private Controls.WindowDecorations _decorations = Controls.WindowDecorations.Full;
 
-        internal WindowImpl(IAvaloniaNativeFactory factory, AvaloniaNativePlatformOptions opts,
-            AvaloniaNativePlatformOpenGlInterface glFeature) : base(opts, glFeature)
+        internal WindowImpl(IAvaloniaNativeFactory factory, AvaloniaNativePlatformOptions opts) : base(factory)
         {
-            _factory = factory;
             _opts = opts;
-            _glFeature = glFeature;
             _doubleClickHelper = new DoubleClickHelper();
             
             using (var e = new WindowEvents(this))
             {
-                var context = _opts.UseGpu ? glFeature?.MainContext : null;
-                Init(_native = factory.CreateWindow(e, context?.Context), factory.CreateScreens(), context);
+                Init(new MacOSTopLevelHandle(_native = factory.CreateWindow(e)));
             }
 
-            NativeMenuExporter = new AvaloniaNativeMenuExporter(_native, factory);
+            _nativeMenuExporter = new AvaloniaNativeMenuExporter(_native, factory);
+        }
+
+        internal sealed override void Init(MacOSTopLevelHandle handle)
+        {
+            base.Init(handle);
         }
 
         class WindowEvents : WindowBaseEvents, IAvnWindowEvents
@@ -51,7 +55,7 @@ namespace Avalonia.Native
             {
                 if (_parent.Closing != null)
                 {
-                    return _parent.Closing().AsComBool();
+                    return _parent.Closing(WindowCloseReason.WindowClosing).AsComBool();
                 }
 
                 return true.AsComBool();
@@ -68,18 +72,37 @@ namespace Avalonia.Native
             {
                 _parent.GotInputWhenDisabled?.Invoke();
             }
-        }
 
-        public IAvnWindow Native => _native;
+            void IAvnWindowEvents.TrafficLightsSizeChanged(AvnSize size)
+            {
+                _parent.TrafficLightsSizeChanged?.Invoke(size.ToAvaloniaSize());
+            }
+        }
+        
+        public new IAvnWindow Native => _native;
 
         public void CanResize(bool value)
         {
+            _canResize = value;
             _native.SetCanResize(value.AsComBool());
         }
 
-        public void SetSystemDecorations(Controls.SystemDecorations enabled)
+        public void SetCanMinimize(bool value)
         {
+            _native.SetCanMinimize(value.AsComBool());
+        }
+
+        public void SetCanMaximize(bool value)
+        {
+            _canMaximize = value;
+            _native.SetCanMaximize(value.AsComBool());
+        }
+
+        public void SetWindowDecorations(Controls.WindowDecorations enabled)
+        {
+            _decorations = enabled;
             _native.SetDecorations((Interop.SystemDecorations)enabled);
+            InvalidateExtendedMargins();
         }
 
         public void SetTitleBarColor(Avalonia.Media.Color color)
@@ -87,7 +110,10 @@ namespace Avalonia.Native
             _native.SetTitleBarColor(new AvnColor { Alpha = color.A, Red = color.R, Green = color.G, Blue = color.B });
         }
 
-        public void SetTitle(string title) => _native.SetTitle(title);
+        public void SetTitle(string? title)
+        {
+            _native.SetTitle(title ?? "");
+        }
 
         public WindowState WindowState
         {
@@ -95,16 +121,28 @@ namespace Avalonia.Native
             set => _native.SetWindowState((AvnWindowState)value);
         }
 
-        public Action<WindowState> WindowStateChanged { get; set; }        
+        public bool WindowStateGetterIsUsable => false;
+        public Action<WindowState>? WindowStateChanged { get; set; }
 
-        public Action<bool> ExtendClientAreaToDecorationsChanged { get; set; }
+        public Action<bool>? ExtendClientAreaToDecorationsChanged { get; set; }
 
+        // Extension is handled by native backend
+        public PlatformRequestedDrawnDecoration RequestedDrawnDecorations => default;
         public Thickness ExtendedMargins { get; private set; }
 
         public Thickness OffScreenMargin { get; } = new Thickness();
 
+        public IntPtr? ZOrder => _native.WindowZOrder;
+
         private bool _isExtended;
         public bool IsClientAreaExtendedToDecorations => _isExtended;
+
+        public override void Show(bool activate, bool isDialog)
+        {
+            base.Show(activate, isDialog);
+            
+            InvalidateExtendedMargins();
+        }
 
         protected override bool ChromeHitTest (RawPointerEventArgs e)
         {
@@ -112,27 +150,33 @@ namespace Avalonia.Native
             {
                 if(e.Type == RawPointerEventType.LeftButtonDown)
                 {
-                    var visual = (_inputRoot as Window).Renderer.HitTestFirst(e.Position, _inputRoot as Window, x =>
+                    if (_inputRoot?.RootElement is not { PresentationSource: PresentationSource source } rootElement)
+                        return false;
+
+                    var visual = source.Renderer.HitTestFirst(e.Position, rootElement, x =>
                             {
-                                if (x is IInputElement ie && (!ie.IsHitTestVisible || !ie.IsVisible))
+                                if (x is IInputElement ie && (!ie.IsHitTestVisible || !ie.IsEffectivelyVisible))
                                 {
                                     return false;
                                 }
                                 return true;
                             });
 
-                    if(visual == null)
+                    if (visual == null || WindowDecorationProperties.GetElementRole(visual) == WindowDecorationsElementRole.TitleBar)
                     {
                         if (_doubleClickHelper.IsDoubleClick(e.Timestamp, e.Position))
                         {
-                            // TOGGLE WINDOW STATE.
-                            if (WindowState == WindowState.Maximized || WindowState == WindowState.FullScreen)
+                            switch (WindowState)
                             {
-                                WindowState = WindowState.Normal;
-                            }
-                            else
-                            {
-                                WindowState = WindowState.Maximized;
+                                case WindowState.Maximized or WindowState.FullScreen
+                                when _canResize:
+                                    WindowState = WindowState.Normal;
+                                    break;
+
+                                case WindowState.Normal
+                                when _canMaximize:
+                                    WindowState = WindowState.Maximized;
+                                    break;
                             }
                         }
                         else
@@ -148,13 +192,16 @@ namespace Avalonia.Native
         
         private void InvalidateExtendedMargins()
         {
-            if (WindowState ==  WindowState.FullScreen)
+            if(_native is MicroComProxyBase pb && pb.IsDisposed) 
+                return;
+
+            if (WindowState ==  WindowState.FullScreen || !_isExtended || _decorations != Controls.WindowDecorations.Full)
             {
                 ExtendedMargins = new Thickness();
             }
             else
             {
-                ExtendedMargins = _isExtended ? new Thickness(0, _extendTitleBarHeight == -1 ? _native.ExtendTitleBarHeight : _extendTitleBarHeight, 0, 0) : new Thickness();
+                ExtendedMargins = new Thickness(0, _extendTitleBarHeight == -1 ? _native.ExtendTitleBarHeight : _extendTitleBarHeight, 0, 0);
             }
 
             ExtendClientAreaToDecorationsChanged?.Invoke(_isExtended);
@@ -171,20 +218,43 @@ namespace Avalonia.Native
         }
 
         /// <inheritdoc/>
-        public void SetExtendClientAreaChromeHints(ExtendClientAreaChromeHints hints)
-        {   
-            _native.SetExtendClientAreaHints ((AvnExtendClientAreaChromeHints)hints);
-        }
-
-        /// <inheritdoc/>
         public void SetExtendClientAreaTitleBarHeightHint(double titleBarHeight)
         {
             _extendTitleBarHeight = titleBarHeight;
             _native.SetExtendTitleBarHeight(titleBarHeight);
 
-            ExtendedMargins = _isExtended ? new Thickness(0, titleBarHeight == -1 ? _native.ExtendTitleBarHeight : titleBarHeight, 0, 0) : new Thickness();
+            InvalidateExtendedMargins();
+        }
 
-            ExtendClientAreaToDecorationsChanged?.Invoke(_isExtended);
+        /// <inheritdoc/>
+        public Size TrafficLightsSize => _native.TrafficLightsSize.ToAvaloniaSize();
+
+        /// <inheritdoc/>
+        public Action<Size>? TrafficLightsSizeChanged
+        {
+            get;
+            set
+            {
+                var wasEnabled = field is not null;
+                field = value;
+                var isEnabled = value is not null;
+                if (wasEnabled == isEnabled || _native is MicroComProxyBase { IsDisposed: true })
+                    return;
+
+                _native.SetTrafficLightsEventsEnabled(isEnabled.AsComBool());
+            }
+        }
+
+        /// <inheritdoc/>
+        public FlowDirection TitlebarFlowDirection =>
+            _native.TitlebarFlowDirection == AvnFlowDirection.AvnFlowDirectionRightToLeft
+                ? FlowDirection.RightToLeft
+                : FlowDirection.LeftToRight;
+
+        /// <inheritdoc/>
+        public void SetTrafficLightsPosition(Point? position)
+        {
+            _native.SetTrafficLightsPosition(position?.ToAvnPoint() ?? default, position.HasValue.AsComBool());
         }
 
         /// <inheritdoc/>
@@ -195,30 +265,50 @@ namespace Avalonia.Native
             // NO OP On OSX
         }
 
-        public void SetIcon(IWindowIconImpl icon)
+        public void SetIcon(IWindowIconImpl? icon)
         {
             // NO OP on OSX
         }
 
-        public Func<bool> Closing { get; set; }
-
-        public ITopLevelNativeMenuExporter NativeMenuExporter { get; }
+        public Func<WindowCloseReason, bool>? Closing { get; set; }
 
         public void Move(PixelPoint point) => Position = point;
 
-        public override IPopupImpl CreatePopup() =>
-            _opts.OverlayPopups ? null : new PopupImpl(_factory, _opts, _glFeature, this);
+        public override IPopupImpl? CreatePopup() =>
+            _opts.OverlayPopups ? null : new PopupImpl(Factory, this);
 
-        public Action GotInputWhenDisabled { get; set; }
+        public Action? GotInputWhenDisabled { get; set; }
 
-        public void SetParent(IWindowImpl parent)
+        public void SetParent(IWindowImpl? parent)
         {
-            _native.SetParent(((WindowImpl)parent).Native);
+            _native.SetParent(((WindowImpl?)parent)?.Native);
         }
 
         public void SetEnabled(bool enable)
         {
             _native.SetEnabled(enable.AsComBool());
+
+            // Showing a dialog should result in mouse capture being lost. macOS doesn't have the concept of mouse
+            // capture, so no we have no OS-level event to hook into. Instead, release the mouse capture when the
+            // owner window is disabled. This behavior matches win32, which sends a WM_CANCELMODE message when
+            // EnableWindow(hWnd, false) is called from SetEnabled.
+            if (!enable && MouseDevice is MouseDevice mouse)
+                mouse.PlatformCaptureLost();
+        }
+
+        public override object? TryGetFeature(Type featureType)
+        {
+            if(featureType == typeof(ITextInputMethodImpl))
+            {
+                return InputMethod;
+            } 
+            
+            if (featureType == typeof(ITopLevelNativeMenuExporter))
+            {
+                return _nativeMenuExporter;
+            }
+            
+            return base.TryGetFeature(featureType);
         }
     }
 }

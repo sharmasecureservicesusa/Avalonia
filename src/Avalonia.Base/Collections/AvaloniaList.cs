@@ -3,7 +3,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.ComponentModel;
-using System.Linq;
 using Avalonia.Diagnostics;
 
 namespace Avalonia.Collections
@@ -14,14 +13,14 @@ namespace Avalonia.Collections
     public enum ResetBehavior
     {
         /// <summary>
-        /// Clearing the list notifies a with a 
-        /// <see cref="NotifyCollectionChangedAction.Reset"/>.
+        /// Clearing the list notifies with the <see cref="INotifyCollectionChanged.CollectionChanged"/> event with a
+        /// <see cref="NotifyCollectionChangedAction.Reset"/> action.
         /// </summary>
         Reset,
 
         /// <summary>
-        /// Clearing the list notifies a with a
-        /// <see cref="NotifyCollectionChangedAction.Remove"/>.
+        /// Clearing the list notifies with the <see cref="INotifyCollectionChanged.CollectionChanged"/> event with a
+        /// <see cref="NotifyCollectionChangedAction.Remove"/> action.
         /// </summary>
         Remove,
     }
@@ -42,18 +41,16 @@ namespace Avalonia.Collections
     /// <see cref="NotifyCollectionChangedAction.Remove"/> action instead of a
     /// <see cref="NotifyCollectionChangedAction.Reset"/> when the list is cleared by
     /// setting <see cref="ResetBehavior"/> to <see cref="ResetBehavior.Remove"/>.
-    /// removed
     /// </item>
     /// <item>
     /// A <see cref="Validate"/> function can be used to validate each item before insertion.
-    /// removed
     /// </item>
     /// </list>
     /// </remarks>
     public class AvaloniaList<T> : IAvaloniaList<T>, IList, INotifyCollectionChangedDebug
     {
-        private readonly List<T> _inner;
-        private NotifyCollectionChangedEventHandler _collectionChanged;
+        private List<T> _inner;
+        private NotifyCollectionChangedEventHandler? _collectionChanged;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="AvaloniaList{T}"/> class.
@@ -93,7 +90,7 @@ namespace Avalonia.Collections
         /// <summary>
         /// Raised when a change is made to the collection's items.
         /// </summary>
-        public event NotifyCollectionChangedEventHandler CollectionChanged
+        public event NotifyCollectionChangedEventHandler? CollectionChanged
         {
             add => _collectionChanged += value;
             remove => _collectionChanged -= value;
@@ -102,7 +99,7 @@ namespace Avalonia.Collections
         /// <summary>
         /// Raised when a property on the collection changes.
         /// </summary>
-        public event PropertyChangedEventHandler PropertyChanged;
+        public event PropertyChangedEventHandler? PropertyChanged;
 
         /// <summary>
         /// Gets the number of items in the collection.
@@ -118,7 +115,44 @@ namespace Avalonia.Collections
         /// Gets or sets a validation routine that can be used to validate items before they are
         /// added.
         /// </summary>
-        public Action<T> Validate { get; set; }
+        public Action<T>? Validate
+        {
+            get => Validator switch
+            {
+                null => null,
+                ItemValidator itemValidator => itemValidator.Validate,
+                { } other => other.Validate
+            };
+            set
+            {
+                if (value is null)
+                {
+                    Validator = null;
+                    return;
+                }
+
+                if (Validator is ItemValidator itemValidator)
+                {
+                    itemValidator.Validate = value;
+                }
+                else
+                {
+                    Validator = new ItemValidator(value);
+                }
+            }
+        }
+
+        internal IAvaloniaListItemValidator<T>? Validator { get; set; }
+
+        private protected List<T> Inner
+        {
+            get => _inner;
+            set => _inner = value;
+        }
+
+        private protected virtual void OnMutating()
+        {
+        }
 
         /// <inheritdoc/>
         bool IList.IsFixedSize => false;
@@ -133,7 +167,7 @@ namespace Avalonia.Collections
         bool ICollection.IsSynchronized => false;
 
         /// <inheritdoc/>
-        object ICollection.SyncRoot => null;
+        object ICollection.SyncRoot => this;
 
         /// <inheritdoc/>
         bool ICollection<T>.IsReadOnly => false;
@@ -152,12 +186,13 @@ namespace Avalonia.Collections
 
             set
             {
-                Validate?.Invoke(value);
+                Validator?.Validate(value);
 
                 T old = _inner[index];
 
                 if (!EqualityComparer<T>.Default.Equals(old, value))
                 {
+                    OnMutating();
                     _inner[index] = value;
 
                     if (_collectionChanged != null)
@@ -178,10 +213,10 @@ namespace Avalonia.Collections
         /// </summary>
         /// <param name="index">The index.</param>
         /// <returns>The item.</returns>
-        object IList.this[int index]
+        object? IList.this[int index]
         {
             get { return this[index]; }
-            set { this[index] = (T)value; }
+            set { this[index] = (T)value!; }
         }
 
         /// <summary>
@@ -199,7 +234,10 @@ namespace Avalonia.Collections
         /// <param name="item">The item.</param>
         public virtual void Add(T item)
         {
-            Validate?.Invoke(item);
+            Validator?.Validate(item);
+
+            OnMutating();
+
             int index = _inner.Count;
             _inner.Add(item);
             NotifyAdd(item, index);
@@ -218,11 +256,13 @@ namespace Avalonia.Collections
         {
             if (Count > 0)
             {
+                OnMutating();
+
                 if (_collectionChanged != null)
                 {
                     var e = ResetBehavior == ResetBehavior.Reset ?
                         EventArgsCache.ResetCollectionChanged :
-                        new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, _inner.ToList(), 0);
+                        new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, _inner.ToArray(), 0);
 
                     _inner.Clear();
 
@@ -306,7 +346,10 @@ namespace Avalonia.Collections
         /// <param name="item">The item.</param>
         public virtual void Insert(int index, T item)
         {
-            Validate?.Invoke(item);
+            Validator?.Validate(item);
+
+            OnMutating();
+
             _inner.Insert(index, item);
             NotifyAdd(item, index);
         }
@@ -318,22 +361,24 @@ namespace Avalonia.Collections
         /// <param name="items">The items.</param>
         public virtual void InsertRange(int index, IEnumerable<T> items)
         {
-            Contract.Requires<ArgumentNullException>(items != null);
+            _ = items ?? throw new ArgumentNullException(nameof(items));
 
             bool willRaiseCollectionChanged = _collectionChanged != null;
-            bool hasValidation = Validate != null;
+            bool hasValidation = Validator is not null;
 
             if (items is IList list)
             {
                 if (list.Count > 0)
                 {
+                    OnMutating();
+
                     if (list is ICollection<T> collection)
                     {
                         if (hasValidation)
                         {
                             foreach (T item in collection)
                             {
-                                Validate(item);
+                                Validator!.Validate(item);
                             }
                         }
 
@@ -354,7 +399,7 @@ namespace Avalonia.Collections
 
                                 if (hasValidation)
                                 {
-                                    Validate(item);
+                                    Validator!.Validate(item);
                                 }
 
                                 _inner.Insert(insertIndex++, item);
@@ -371,8 +416,10 @@ namespace Avalonia.Collections
                 {
                     if (en.MoveNext())
                     {
+                        OnMutating();
+
                         // Avoid allocating list for collection notification if there is no event subscriptions.
-                        List<T> notificationItems = willRaiseCollectionChanged ?
+                        List<T>? notificationItems = willRaiseCollectionChanged ?
                             new List<T>() :
                             null;
 
@@ -384,19 +431,23 @@ namespace Avalonia.Collections
 
                             if (hasValidation)
                             {
-                                Validate(item);
+                                Validator!.Validate(item);
                             }
 
                             _inner.Insert(insertIndex++, item);
 
-                            if (willRaiseCollectionChanged)
-                            {
-                                notificationItems.Add(item);
-                            }
+                            notificationItems?.Add(item);
 
                         } while (en.MoveNext());
 
-                        NotifyAdd(notificationItems, index);
+                        if (notificationItems is not null)
+                        {
+                            NotifyAdd(notificationItems, index);
+                        }
+                        else
+                        {
+                            NotifyCountChanged();
+                        }
                     }
                 }
             }
@@ -410,6 +461,9 @@ namespace Avalonia.Collections
         public void Move(int oldIndex, int newIndex)
         {
             var item = this[oldIndex];
+
+            OnMutating();
+
             _inner.RemoveAt(oldIndex);
             _inner.Insert(newIndex, item);
 
@@ -434,11 +488,14 @@ namespace Avalonia.Collections
         {
             var items = _inner.GetRange(oldIndex, count);
             var modifiedNewIndex = newIndex;
+
+            OnMutating();
+
             _inner.RemoveRange(oldIndex, count);
 
             if (newIndex > oldIndex)
             {
-                modifiedNewIndex -= count;
+                modifiedNewIndex -= count - 1;
             }
 
             _inner.InsertRange(modifiedNewIndex, items);
@@ -487,6 +544,7 @@ namespace Avalonia.Collections
 
             if (index != -1)
             {
+                OnMutating();
                 _inner.RemoveAt(index);
                 NotifyRemove(item , index);
                 return true;
@@ -501,13 +559,26 @@ namespace Avalonia.Collections
         /// <param name="items">The items.</param>
         public virtual void RemoveAll(IEnumerable<T> items)
         {
-            Contract.Requires<ArgumentNullException>(items != null);
+            _ = items ?? throw new ArgumentNullException(nameof(items));
 
-            foreach (var i in items)
+            var hItems = new HashSet<T>(items);
+
+            int counter = 0;
+            for (int i = _inner.Count - 1; i >= 0; --i)
             {
-                // TODO: Optimize to only send as many notifications as necessary.
-                Remove(i);
+                if (hItems.Contains(_inner[i]))
+                {
+                    counter += 1;
+                }
+                else if(counter > 0)
+                {
+                    RemoveRange(i + 1, counter);
+                    counter = 0;
+                }
             }
+
+            if (counter > 0)
+                RemoveRange(0, counter);
         }
 
         /// <summary>
@@ -517,6 +588,7 @@ namespace Avalonia.Collections
         public virtual void RemoveAt(int index)
         {
             T item = _inner[index];
+            OnMutating();
             _inner.RemoveAt(index);
             NotifyRemove(item , index);
         }
@@ -531,23 +603,24 @@ namespace Avalonia.Collections
             if (count > 0)
             {
                 var list = _inner.GetRange(index, count);
+                OnMutating();
                 _inner.RemoveRange(index, count);
                 NotifyRemove(list, index);
             }
         }
 
         /// <inheritdoc/>
-        int IList.Add(object value)
+        int IList.Add(object? value)
         {
             int index = Count;
-            Add((T)value);
+            Add((T)value!);
             return index;
         }
 
         /// <inheritdoc/>
-        bool IList.Contains(object value)
+        bool IList.Contains(object? value)
         {
-            return Contains((T)value);
+            return ((IList)_inner).Contains(value);
         }
 
         /// <inheritdoc/>
@@ -557,21 +630,21 @@ namespace Avalonia.Collections
         }
 
         /// <inheritdoc/>
-        int IList.IndexOf(object value)
+        int IList.IndexOf(object? value)
         {
-            return IndexOf((T)value);
+            return ((IList)_inner).IndexOf(value);
         }
 
         /// <inheritdoc/>
-        void IList.Insert(int index, object value)
+        void IList.Insert(int index, object? value)
         {
-            Insert(index, (T)value);
+            Insert(index, (T)value!);
         }
 
         /// <inheritdoc/>
-        void IList.Remove(object value)
+        void IList.Remove(object? value)
         {
-            Remove((T)value);
+            Remove((T)value!);
         }
 
         /// <inheritdoc/>
@@ -631,8 +704,7 @@ namespace Avalonia.Collections
                 // We can't cast array of value type to object[], so we don't support
                 // widening of primitive types here.
                 //
-                object[] objects = array as object[];
-                if (objects == null)
+                if (array is not object?[] objects)
                 {
                     throw new ArgumentException("Invalid array type");
                 }
@@ -653,7 +725,7 @@ namespace Avalonia.Collections
         }
 
         /// <inheritdoc/>
-        Delegate[] INotifyCollectionChangedDebug.GetCollectionChangedSubscribers() => _collectionChanged?.GetInvocationList();
+        Delegate[]? INotifyCollectionChangedDebug.GetCollectionChangedSubscribers() => _collectionChanged?.GetInvocationList();
 
         /// <summary>
         /// Raises the <see cref="CollectionChanged"/> event with an add action.
@@ -752,12 +824,23 @@ namespace Avalonia.Collections
 
             public T Current => _innerEnumerator.Current;
 
-            object IEnumerator.Current => Current;
+            object? IEnumerator.Current => Current;
 
             public void Dispose()
             {
                 _innerEnumerator.Dispose();
             }
+        }
+
+        private sealed class ItemValidator : IAvaloniaListItemValidator<T>
+        {
+            public ItemValidator(Action<T> validate)
+                => Validate = validate;
+
+            public Action<T> Validate { get; set; }
+
+            void IAvaloniaListItemValidator<T>.Validate(T item)
+                => Validate(item);
         }
     }
 

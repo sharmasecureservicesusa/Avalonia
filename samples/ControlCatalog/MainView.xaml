@@ -1,107 +1,226 @@
-<UserControl xmlns="https://github.com/avaloniaui"
-        xmlns:pages="clr-namespace:ControlCatalog.Pages"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        x:Class="ControlCatalog.MainView">
-  <Grid>
-    <Grid.Styles>
-        <Style Selector="TextBlock.h2">
-            <Setter Property="TextWrapping" Value="Wrap"/>
-            <Setter Property="MaxWidth" Value="400"/>
-            <Setter Property="HorizontalAlignment" Value="Left"/>
-        </Style>
-    </Grid.Styles>  
-    <TabControl Classes="sidebar" Name="Sidebar">
-      <TabItem Header="Acrylic"><pages:AcrylicPage/></TabItem>
-      <TabItem Header="AutoCompleteBox"><pages:AutoCompleteBoxPage/></TabItem>
-      <TabItem Header="Border"><pages:BorderPage/></TabItem>
-      <TabItem Header="Button"><pages:ButtonPage/></TabItem>
-      <TabItem Header="ButtonSpinner"><pages:ButtonSpinnerPage/></TabItem>
-      <TabItem Header="Calendar"><pages:CalendarPage/></TabItem>
-      <TabItem Header="Canvas"><pages:CanvasPage/></TabItem>
-      <TabItem Header="Carousel"><pages:CarouselPage/></TabItem>
-      <TabItem Header="CheckBox"><pages:CheckBoxPage/></TabItem>
-      <TabItem Header="ComboBox"><pages:ComboBoxPage/></TabItem>
-      <TabItem Header="ContextFlyout">
-        <pages:ContextFlyoutPage/>
-      </TabItem>
-      <TabItem Header="ContextMenu"><pages:ContextMenuPage/></TabItem>
-      <TabItem Header="Cursor"
-               ScrollViewer.VerticalScrollBarVisibility="Disabled">
-        <pages:CursorPage/>
-      </TabItem>
-      <TabItem Header="DataGrid" 
-               ScrollViewer.VerticalScrollBarVisibility="Disabled"
-               ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-          <pages:DataGridPage/>
-      </TabItem>
-      <TabItem Header="Date/Time Picker">
-        <pages:DateTimePickerPage/>
-      </TabItem>
-      <TabItem Header="CalendarDatePicker">
-        <pages:CalendarDatePickerPage/></TabItem>
-      <TabItem Header="Drag+Drop"><pages:DragAndDropPage/></TabItem>
-      <TabItem Header="Expander"><pages:ExpanderPage/></TabItem>
-      <TabItem Header="Flyouts">
-        <pages:FlyoutsPage />
-      </TabItem>
-      <TabItem Header="Image"
-               ScrollViewer.VerticalScrollBarVisibility="Disabled"
-               ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-        <pages:ImagePage/>
-      </TabItem>
-      <TabItem Header="ItemsRepeater"
-               ScrollViewer.VerticalScrollBarVisibility="Disabled"
-               ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-        <pages:ItemsRepeaterPage/>
-      </TabItem>
-      <TabItem Header="Label"><pages:LabelsPage/></TabItem>
-      <TabItem Header="LayoutTransformControl"><pages:LayoutTransformControlPage/></TabItem>
-      <TabItem Header="ListBox"
-               ScrollViewer.VerticalScrollBarVisibility="Disabled">
-        <pages:ListBoxPage/>
-      </TabItem>
-      <TabItem Header="Menu"><pages:MenuPage/></TabItem>
-      <TabItem Header="Notifications"><pages:NotificationsPage/></TabItem>
-	    <TabItem Header="NumericUpDown"><pages:NumericUpDownPage/></TabItem>
-      <TabItem Header="OpenGL"><pages:OpenGlPage/></TabItem>
-      <TabItem Header="Pointers (Touch)"><pages:PointersPage/></TabItem>
-      <TabItem Header="ProgressBar"><pages:ProgressBarPage/></TabItem>
-      <TabItem Header="RadioButton"><pages:RadioButtonPage/></TabItem>
-      <TabItem Header="RelativePanel"><pages:RelativePanelPage/></TabItem>
-      <TabItem Header="ScrollViewer"><pages:ScrollViewerPage/></TabItem>
-      <TabItem Header="Slider"><pages:SliderPage/></TabItem>
-      <TabItem Header="SplitView"><pages:SplitViewPage/></TabItem>
-      <TabItem Header="TabControl"><pages:TabControlPage/></TabItem>
-      <TabItem Header="TabStrip"><pages:TabStripPage/></TabItem>
-      <TabItem Header="TextBox"><pages:TextBoxPage/></TabItem>
-      <TabItem Header="TextBlock"><pages:TextBlockPage/></TabItem>
-      <TabItem Header="ToggleSwitch"><pages:ToggleSwitchPage/></TabItem>
-      <TabItem Header="ToolTip"><pages:ToolTipPage/></TabItem>
-      <TabItem Header="TreeView"><pages:TreeViewPage/></TabItem>
-      <TabItem Header="Viewbox"><pages:ViewboxPage/></TabItem>
-      <TabItem Header="Window Customizations"><pages:WindowCustomizationsPage/></TabItem>
-      <TabControl.Tag>
-        <StackPanel Width="115" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8">
-          <ComboBox x:Name="Decorations" SelectedIndex="0">
-            <ComboBoxItem>No Decorations</ComboBoxItem>
-            <ComboBoxItem>Border Only</ComboBoxItem>
-            <ComboBoxItem>Full Decorations</ComboBoxItem>
-          </ComboBox>
-          <ComboBox x:Name="Themes" SelectedIndex="0">
-            <ComboBoxItem>Fluent - Light</ComboBoxItem>
-            <ComboBoxItem>Fluent - Dark</ComboBoxItem>
-            <ComboBoxItem>Simple - Light</ComboBoxItem>
-            <ComboBoxItem>Simple - Dark</ComboBoxItem>
-          </ComboBox>
-          <ComboBox x:Name="TransparencyLevels" SelectedIndex="{Binding TransparencyLevel}">
-            <ComboBoxItem>None</ComboBoxItem>
-            <ComboBoxItem>Transparent</ComboBoxItem>
-            <ComboBoxItem>Blur</ComboBoxItem>
-            <ComboBoxItem>AcrylicBlur</ComboBoxItem>
-          </ComboBox>
-          <ComboBox Items="{Binding WindowStates}" SelectedItem="{Binding WindowState}" />
-        </StackPanel>
-      </TabControl.Tag>
-    </TabControl>
-  </Grid>
-</UserControl>
+<DrawerPage x:Class="ControlCatalog.MainView"
+            xmlns="https://github.com/avaloniaui"
+            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+            xmlns:controls="using:ControlCatalog.Controls"
+            xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+            xmlns:local="using:ControlCatalog"
+            xmlns:models="using:ControlCatalog.Models"
+            xmlns:viewModels="using:ControlCatalog.ViewModels"
+            d:DesignWidth="1200"
+            d:DesignHeight="720"
+            x:DataType="viewModels:MainWindowViewModel"
+            FlowDirection="{Binding SettingsViewModel.CurrentFlowDirection}"
+            DrawerLayoutBehavior="Split"
+            IsOpen="{Binding IsDrawerOpened , Mode=TwoWay}"
+            DisplayMode="{Binding DisplayMode, Mode=TwoWay}"
+            DrawerLength="260"
+            CompactDrawerLength="52"
+            DrawerFooter="{Binding}"
+            Drawer="{Binding}"
+            DrawerHeader="{Binding}">
+  <Design.DataContext>
+    <viewModels:MainWindowViewModel/>
+  </Design.DataContext>
+  <DrawerPage.Resources>
+    <ResourceDictionary>
+      <x:Double x:Key="TabbedPageTabItemHeaderFontSize">20</x:Double>
+      <Thickness x:Key="TabbedPageTabStripPadding">10</Thickness>
+      <ControlTheme x:Key="{x:Type local:MainView}"
+                    TargetType="local:MainView"
+                    BasedOn="{StaticResource {x:Type DrawerPage}}" />
+    </ResourceDictionary>
+  </DrawerPage.Resources>
+  <DrawerPage.Styles>
+    <Style Selector="TextBlock.h2">
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="MaxWidth" Value="400" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
+    <Style Selector="FlexPanel.navItemFlex">
+      <Setter Property="Direction" Value="Row"/>
+      <Setter Property="AlignItems" Value="Center"/>
+      <Setter Property="Wrap" Value="NoWrap"/>
+    </Style>
+  </DrawerPage.Styles>
+  <DrawerPage.DrawerTemplate>
+    <DataTemplate x:DataType="viewModels:MainWindowViewModel">
+      <ScrollViewer HorizontalScrollBarVisibility="Disabled"
+                    VerticalScrollBarVisibility="Auto">
+        <Grid RowDefinitions="Auto,*" Margin="5,0">
+          <controls:SelectableButton Margin="1"
+                                     Command="{Binding HomeCommand}"
+                                     Theme="{StaticResource SelectableItemButton}">
+            <controls:SelectableButton.IsSelected>
+              <MultiBinding Converter="{x:Static ObjectConverters.AreAllEqual}">
+                <Binding Path="$parent[local:MainView].ViewModel.CurrentPageItem.Header"/>
+                <Binding Path="$parent[local:MainView].ViewModel.HomeItem.Header"/>
+              </MultiBinding>
+            </controls:SelectableButton.IsSelected>
+            <FlexPanel Classes="navItemFlex">
+              <PathIcon Width="16" Height="16"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Data="{Binding HomeItem.IconData}"/>
+              <TextBlock DockPanel.Dock="Right" Text="{Binding HomeItem.Header}"
+                         VerticalAlignment="Center"
+                         Flex.Grow="1"
+                         Margin="12,0,0,0"
+                         IsVisible="{Binding IsDrawerOpened}"
+                         TextTrimming="CharacterEllipsis"/>
+            </FlexPanel>
+          </controls:SelectableButton>
+          <ItemsControl ItemsSource="{Binding HomeSections}"
+                        Grid.Row="1">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <StackPanel Orientation="Vertical"/>
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="models:HomeSection">
+                <controls:HomeItemExpander Theme="{StaticResource HomeSectionExpander}" Margin="1"
+                                           IsVisible="{Binding IsSectionVisible}"
+                                           IsExpanded="{Binding IsExpanded, Mode=TwoWay}"
+                                           Command="{Binding $parent[local:MainView].ViewModel.NavigateToPageCommand}"
+                                           CommandParameter="{Binding PageItem}"
+                                           CanExpand="{Binding $parent[local:MainView].ViewModel.IsDrawerOpened}">
+                  <controls:HomeItemExpander.IsSelected>
+                    <Binding Path="ShowsSelection" Mode="OneWay"/>
+                  </controls:HomeItemExpander.IsSelected>
+                  <controls:HomeItemExpander.Header>
+                    <FlexPanel Classes="navItemFlex">
+                      <PathIcon Width="16" Height="16"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Data="{Binding IconData}"/>
+                      <TextBlock Text="{Binding Title}"
+                                 VerticalAlignment="Center"
+                                 Margin="12,0,0,0"
+                                 Flex.Grow="1"
+                                 IsVisible="{Binding $parent[local:MainView].ViewModel.IsDrawerOpened}"
+                                 TextTrimming="CharacterEllipsis"/>
+                    </FlexPanel>
+                  </controls:HomeItemExpander.Header>
+                  <controls:HomeItemExpander.Content>
+                    <ItemsControl ItemsSource="{Binding Items}" Margin="22,2,0,4">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <StackPanel Orientation="Vertical"/>
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="models:PageItem">
+                          <controls:SelectableButton Margin="1,2"
+                                                     IsVisible="{Binding IsVisible}"
+                                                     Theme="{StaticResource SelectableItemButton}"
+                                                     Command="{Binding $parent[local:MainView].ViewModel.NavigateToPageCommand}"
+                                                     CommandParameter="{Binding}">
+                            <controls:SelectableButton.IsSelected>
+                              <MultiBinding Mode="OneWay" Converter="{x:Static ObjectConverters.AreAllEqual}">
+                                <Binding Path="$parent[local:MainView].ViewModel.CurrentPageItem.Header"/>
+                                <Binding Path="Header"/>
+                              </MultiBinding>
+                            </controls:SelectableButton.IsSelected>
+                            <FlexPanel Classes="navItemFlex">
+                              <PathIcon Width="16" Height="16"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        Data="{Binding IconData}"/>
+                              <TextBlock Text="{Binding Header}"
+                                         VerticalAlignment="Center"
+                                         Margin="12,0,0,0"
+                                         Flex.Grow="1"
+                                         IsVisible="{Binding $parent[local:MainView].ViewModel.IsDrawerOpened}"
+                                         TextTrimming="CharacterEllipsis"/>
+                            </FlexPanel>
+                          </controls:SelectableButton>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </controls:HomeItemExpander.Content>
+                </controls:HomeItemExpander>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </Grid>
+      </ScrollViewer>
+    </DataTemplate>
+  </DrawerPage.DrawerTemplate>
+  <DrawerPage.DrawerHeaderTemplate>
+    <DataTemplate x:DataType="viewModels:MainWindowViewModel">
+      <DockPanel LastChildFill="True" Margin="6">
+        <DockPanel.Styles>
+          <Style Selector="PathIcon#Icon">
+            <Setter Property="Width">32</Setter>
+            <Setter Property="Height">32</Setter>
+          </Style>
+          <ContainerQuery Name="IconHost" Query="min-width:60">
+            <Style Selector="PathIcon#Icon">
+              <Setter Property="Width">50</Setter>
+              <Setter Property="Height">50</Setter>
+            </Style>
+          </ContainerQuery>
+          <ContainerQuery Name="IconHost" Query="min-width:120">
+            <Style Selector="PathIcon#Icon">
+              <Setter Property="Width">100</Setter>
+              <Setter Property="Height">100</Setter>
+            </Style>
+          </ContainerQuery>
+        </DockPanel.Styles>
+        <TextBox Name="SearchBox"
+                 DockPanel.Dock="Bottom"
+                 PlaceholderText="Search..."
+                 Text="{Binding Query, Mode=TwoWay}"
+                 Margin="4,0,8,4"
+                 IsVisible="{Binding IsDrawerOpened}"
+                 VerticalContentAlignment="Center">
+          <TextBox.InnerLeftContent>
+            <PathIcon Width="14" Height="14" Margin="6,0,0,0"
+                      VerticalAlignment="Center"
+                      Data="{StaticResource SearchIcon}" />
+          </TextBox.InnerLeftContent>
+        </TextBox>
+        <Border HorizontalAlignment="Center" Margin="0,10"
+                Background="Transparent"
+                Cursor="Hand"
+                Container.Name="IconHost"
+                Container.Sizing="Width"
+                Tapped="AvaloniaIcon_OnTapped">
+          <PathIcon VerticalAlignment="Stretch"
+                    HorizontalAlignment="Stretch"
+                    Foreground="#007DF9"
+                    Name="Icon"
+                    Data="{StaticResource AppIcon}" />
+        </Border>
+      </DockPanel>
+    </DataTemplate>
+  </DrawerPage.DrawerHeaderTemplate>
+  <DrawerPage.DrawerFooterTemplate>
+    <DataTemplate x:DataType="viewModels:MainWindowViewModel">
+      <controls:SelectableButton Margin="10"
+                                 Command="{Binding SettingsCommand}"
+                                 Theme="{StaticResource SelectableItemButton}">
+        <controls:SelectableButton.IsSelected>
+          <MultiBinding Converter="{x:Static ObjectConverters.AreAllEqual}">
+            <Binding Path="$parent[local:MainView].ViewModel.CurrentPageItem.Header"/>
+            <Binding Path="$parent[local:MainView].ViewModel.SettingsItem.Header"/>
+          </MultiBinding>
+        </controls:SelectableButton.IsSelected>
+        <FlexPanel Classes="navItemFlex">
+          <PathIcon Width="16" Height="16"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Data="{Binding SettingsItem.IconData}"/>
+          <TextBlock Text="{Binding SettingsItem.Header}"
+                     VerticalAlignment="Center"
+                     Margin="12,0,0,0"
+                     Flex.Grow="1"
+                     IsVisible="{Binding IsDrawerOpened}"
+                     TextTrimming="CharacterEllipsis"/>
+        </FlexPanel>
+      </controls:SelectableButton>
+    </DataTemplate>
+  </DrawerPage.DrawerFooterTemplate>
+
+  <NavigationPage Name="NavPage"/>
+</DrawerPage>

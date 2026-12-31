@@ -1,20 +1,19 @@
-using System;
-using Avalonia.Collections;
-using Avalonia.Controls;
-using Avalonia.Controls.Presenters;
-using Avalonia.Data;
-using Avalonia.Data.Converters;
-using Avalonia.Markup.Data;
-using Avalonia.Markup.Xaml.Styling;
-using Avalonia.Markup.Xaml.Templates;
-using Avalonia.Media;
-using Avalonia.Media.Immutable;
-using Avalonia.Styling;
-using Avalonia.UnitTests;
 using System.Collections;
 using System.ComponentModel;
 using System.Linq;
 using System.Xml;
+using Avalonia.Collections;
+using Avalonia.Controls;
+using Avalonia.Controls.Documents;
+using Avalonia.Controls.Presenters;
+using Avalonia.Data;
+using Avalonia.Data.Converters;
+using Avalonia.Markup.Xaml.Templates;
+using Avalonia.Media;
+using Avalonia.Media.Immutable;
+using Avalonia.Metadata;
+using Avalonia.Styling;
+using Avalonia.UnitTests;
 using Xunit;
 
 namespace Avalonia.Markup.Xaml.UnitTests.Xaml
@@ -44,19 +43,30 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
         }
 
         [Fact]
+        public void ContentPresenter_Default_Content_Property_Is_Set()
+        {
+            var xaml = @"<ContentPresenter xmlns='https://github.com/avaloniaui'>Foo</ContentPresenter>";
+
+            var target = AvaloniaRuntimeXamlLoader.Parse<ContentPresenter>(xaml);
+
+            Assert.NotNull(target);
+            Assert.Equal("Foo", target.Content);
+        }
+
+        [Fact]
         public void Attached_Property_Is_Set()
         {
             var xaml =
-        @"<ContentControl xmlns='https://github.com/avaloniaui' TextBlock.FontSize='21'/>";
+        @"<ContentControl xmlns='https://github.com/avaloniaui' TextElement.FontSize='21'/>";
 
             var target = AvaloniaRuntimeXamlLoader.Parse<ContentControl>(xaml);
 
             Assert.NotNull(target);
-            Assert.Equal(21.0, TextBlock.GetFontSize(target));
+            Assert.Equal(21.0, TextElement.GetFontSize(target));
         }
 
         [Fact]
-        public void Attached_Property_Is_Set_On_Control_Outside_Avalonia_Namspace()
+        public void Attached_Property_Is_Set_On_Control_Outside_Avalonia_Namespace()
         {
             // Test for issue #1548
             var xaml =
@@ -67,7 +77,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
 
             var target = AvaloniaRuntimeXamlLoader.Parse<UserControl>(xaml);
 
-            Assert.Equal(2, Grid.GetColumn((TestControl)target.Content));
+            Assert.Equal(2, Grid.GetColumn((TestControl)target.Content!));
         }
 
         [Fact]
@@ -90,13 +100,13 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
             using (UnitTestApplication.Start(TestServices.MockWindowingPlatform))
             {
                 var xaml =
-            @"<Window xmlns='https://github.com/avaloniaui' TextBlock.FontSize='{Binding}'/>";
+            @"<Window xmlns='https://github.com/avaloniaui' TextElement.FontSize='{Binding}'/>";
 
                 var target = AvaloniaRuntimeXamlLoader.Parse<ContentControl>(xaml);
 
                 target.DataContext = 21.0;
 
-                Assert.Equal(21.0, TextBlock.GetFontSize(target));
+                Assert.Equal(21.0, TextElement.GetFontSize(target));
             }
         }
 
@@ -114,7 +124,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
 
             Assert.Equal("Foo", ToolTip.GetTip(target));
         }
-        
+
         [Fact]
         public void NonExistent_Property_Throws()
         {
@@ -141,7 +151,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
 
             Assert.NotNull(target);
 
-            var txt = (TextBlock)target.Build(null);
+            var txt = (TextBlock)target.Build(null)!;
 
             Assert.Equal("Foo", txt.Text);
         }
@@ -155,7 +165,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
 </UserControl>";
 
             var control = AvaloniaRuntimeXamlLoader.Parse<UserControl>(xaml);
-            var button = control.FindControl<Button>("button");
+            var button = control.GetControl<Button>("button");
 
             Assert.Equal("Foo", button.Content);
         }
@@ -175,7 +185,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
 
                 var control = AvaloniaRuntimeXamlLoader.Parse<Window>(xaml);
 
-                var itemsControl = control.FindControl<ItemsControl>("items");
+                var itemsControl = control.GetControl<ItemsControl>("items");
 
                 Assert.NotNull(itemsControl);
 
@@ -199,12 +209,12 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
 
             var control = AvaloniaRuntimeXamlLoader.Parse<UserControl>(xaml);
 
-            var panel = control.FindControl<Panel>("panel");
+            var panel = control.GetControl<Panel>("panel");
 
             Assert.Equal(2, panel.Children.Count);
 
-            var foo = control.FindControl<ContentControl>("Foo");
-            var bar = control.FindControl<ContentControl>("Bar");
+            var foo = control.GetControl<ContentControl>("Foo");
+            var bar = control.GetControl<ContentControl>("Bar");
 
             Assert.Contains(foo, panel.Children);
             Assert.Contains(bar, panel.Children);
@@ -282,67 +292,34 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
         }
 
         [Fact]
-        public void ControlTemplate_With_Nested_Child_Is_Operational()
+        public void Grid_Row_Col_Definitions_Are_Parsed_Space_Delimiter()
         {
             var xaml = @"
-<ControlTemplate xmlns='https://github.com/avaloniaui'>
-    <ContentControl Name='parent'>
-        <ContentControl Name='child' />
-    </ContentControl>
-</ControlTemplate>
-";
-            var template = AvaloniaRuntimeXamlLoader.Parse<ControlTemplate>(xaml);
+<Grid xmlns='https://github.com/avaloniaui'
+        ColumnDefinitions='100 Auto * 100*'
+        RowDefinitions='100 Auto * 100*'>
+</Grid>";
 
-            var parent = (ContentControl)template.Build(new ContentControl()).Control;
+            var grid = AvaloniaRuntimeXamlLoader.Parse<Grid>(xaml);
 
-            Assert.Equal("parent", parent.Name);
 
-            var child = parent.Content as ContentControl;
+            Assert.Equal(4, grid.ColumnDefinitions.Count);
+            Assert.Equal(4, grid.RowDefinitions.Count);
 
-            Assert.NotNull(child);
+            var expected1 = new GridLength(100);
+            var expected2 = GridLength.Auto;
+            var expected3 = new GridLength(1, GridUnitType.Star);
+            var expected4 = new GridLength(100, GridUnitType.Star);
 
-            Assert.Equal("child", child.Name);
-        }
+            Assert.Equal(expected1, grid.ColumnDefinitions[0].Width);
+            Assert.Equal(expected2, grid.ColumnDefinitions[1].Width);
+            Assert.Equal(expected3, grid.ColumnDefinitions[2].Width);
+            Assert.Equal(expected4, grid.ColumnDefinitions[3].Width);
 
-        [Fact]
-        public void ControlTemplate_With_TargetType_Is_Operational()
-        {
-            var xaml = @"
-<ControlTemplate xmlns='https://github.com/avaloniaui' 
-                 xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
-                 TargetType='{x:Type ContentControl}'>
-    <ContentPresenter Content='{TemplateBinding Content}' />
-</ControlTemplate>
-";
-            var template = AvaloniaRuntimeXamlLoader.Parse<ControlTemplate>(xaml);
-
-            Assert.Equal(typeof(ContentControl), template.TargetType);
-
-            Assert.IsType(typeof(ContentPresenter), template.Build(new ContentControl()).Control);
-        }
-
-        [Fact]
-        public void ControlTemplate_With_Panel_Children_Are_Added()
-        {
-            var xaml = @"
-<ControlTemplate xmlns='https://github.com/avaloniaui'>
-    <Panel Name='panel'>
-        <ContentControl Name='Foo' />
-        <ContentControl Name='Bar' />
-    </Panel>
-</ControlTemplate>
-";
-            var template = AvaloniaRuntimeXamlLoader.Parse<ControlTemplate>(xaml);
-
-            var panel = (Panel)template.Build(new ContentControl()).Control;
-
-            Assert.Equal(2, panel.Children.Count);
-
-            var foo = panel.Children[0];
-            var bar = panel.Children[1];
-
-            Assert.Equal("Foo", foo.Name);
-            Assert.Equal("Bar", bar.Name);
+            Assert.Equal(expected1, grid.RowDefinitions[0].Height);
+            Assert.Equal(expected2, grid.RowDefinitions[1].Height);
+            Assert.Equal(expected3, grid.RowDefinitions[2].Height);
+            Assert.Equal(expected4, grid.RowDefinitions[3].Height);
         }
 
         [Fact]
@@ -355,13 +332,13 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
 </UserControl>";
 
             var control = AvaloniaRuntimeXamlLoader.Parse<UserControl>(xaml);
-            var button = control.FindControl<Button>("button");
+            var button = control.GetControl<Button>("button");
 
             Assert.Equal("Foo", button.Content);
         }
 
         [Fact]
-        public void Standart_TypeConverter_Is_Used()
+        public void Standard_TypeConverter_Is_Used()
         {
             var xaml = @"<UserControl xmlns='https://github.com/avaloniaui' Width='200.5' />";
 
@@ -375,9 +352,8 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
             var xaml = @"<UserControl xmlns='https://github.com/avaloniaui' Background='White' />";
 
             var control = AvaloniaRuntimeXamlLoader.Parse<UserControl>(xaml);
-            var bk = control.Background;
-            Assert.IsType<ImmutableSolidColorBrush>(bk);
-            Assert.Equal(Colors.White, (bk as ISolidColorBrush).Color);
+            var brush = Assert.IsType<ImmutableSolidColorBrush>(control.Background);
+            Assert.Equal(Colors.White, brush.Color);
         }
 
         [Fact]
@@ -403,7 +379,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
             Assert.Equal(2, setters.Length);
 
             Assert.Equal(TextBlock.BackgroundProperty, setters[0].Property);
-            Assert.Equal(Brushes.White.Color, ((ISolidColorBrush)setters[0].Value).Color);
+            Assert.Equal(Brushes.White.Color, ((ISolidColorBrush)setters[0].Value!).Color);
 
             Assert.Equal(TextBlock.WidthProperty, setters[1].Property);
             Assert.Equal(100.0, setters[1].Value);
@@ -509,40 +485,15 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
 
             Assert.True(style.Resources.Count > 0);
 
-            style.TryGetResource("Brush", out var brush);
+            style.TryGetResource("Brush", null, out var brush);
 
             Assert.NotNull(brush);
             Assert.IsAssignableFrom<ISolidColorBrush>(brush);
             Assert.Equal(Colors.White, ((ISolidColorBrush)brush).Color);
 
-            style.TryGetResource("Double", out var d);
+            style.TryGetResource("Double", null, out var d);
 
             Assert.Equal(10.0, d);
-        }
-
-        [Fact]
-        public void StyleInclude_Is_Built()
-        {
-            using (UnitTestApplication.Start(TestServices.StyledWindow))
-            {
-                var xaml = @"
-<Styles xmlns='https://github.com/avaloniaui'
-        xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
-    <StyleInclude Source='resm:Avalonia.Themes.Default.ContextMenu.xaml?assembly=Avalonia.Themes.Default'/>
-</Styles>";
-
-                var styles = AvaloniaRuntimeXamlLoader.Parse<Styles>(xaml);
-
-                Assert.True(styles.Count == 1);
-
-                var styleInclude = styles.First() as StyleInclude;
-
-                Assert.NotNull(styleInclude);
-
-                var style = styleInclude.Loaded;
-
-                Assert.NotNull(style);
-            }
         }
 
         [Fact]
@@ -591,7 +542,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
             {
                 var xaml = @"
 <Window xmlns='https://github.com/avaloniaui'>
-    <ItemsControl Name='itemsControl' Items='{Binding}'>
+    <ItemsControl Name='itemsControl' ItemsSource='{Binding}'>
     </ItemsControl>
 </Window>
 ";
@@ -600,7 +551,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
 
                 Assert.NotNull(target.Content);
 
-                var itemsControl = target.FindControl<ItemsControl>("itemsControl");
+                var itemsControl = target.GetControl<ItemsControl>("itemsControl");
 
                 var items = new string[] { "Foo", "Bar" };
 
@@ -608,7 +559,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
 
                 target.DataContext = items;
 
-                Assert.Equal(items, itemsControl.Items);
+                Assert.Equal(items, itemsControl.ItemsSource);
             }
         }
 
@@ -628,7 +579,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
 
             Assert.Equal(BoolConverters.And, target.Converter);
 
-            var bindings = target.Bindings.Cast<Binding>().ToArray();
+            var bindings = target.Bindings.Cast<ReflectionBinding>().ToArray();
 
             Assert.Equal("Foo", bindings[0].Path);
             Assert.Equal("Bar", bindings[1].Path);
@@ -695,7 +646,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
 
             var control = new ContentControl();
 
-            var result = (ContentPresenter)template.Build(control).Control;
+            var result = (ContentPresenter)template.Build(control)!.Result;
 
             Assert.NotNull(result);
         }
@@ -712,7 +663,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
 </Window>";
 
                 var window = AvaloniaRuntimeXamlLoader.Parse<Window>(xaml);
-                var button = window.FindControl<Button>("button");
+                var button = window.GetControl<Button>("button");
 
                 Assert.Equal("Foo", button.Content);
             }
@@ -731,7 +682,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
 </Window>";
 
                 var window = AvaloniaRuntimeXamlLoader.Parse<Window>(xaml);
-                var tracker = (InitializationOrderTracker)window.Content;
+                var tracker = (InitializationOrderTracker)window.Content!;
 
                 var attached = tracker.Order.IndexOf("AttachedToLogicalTree");
                 var widthChanged = tracker.Order.IndexOf("Property Width Changed");
@@ -755,7 +706,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
 </Window>";
 
                 var window = AvaloniaRuntimeXamlLoader.Parse<Window>(xaml);
-                var tracker = (InitializationOrderTracker)window.Content;
+                var tracker = (InitializationOrderTracker)window.Content!;
 
                 var attached = tracker.Order.IndexOf("AttachedToLogicalTree");
                 var endInit = tracker.Order.IndexOf("EndInit 0");
@@ -781,12 +732,18 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
 
 
                 var window = AvaloniaRuntimeXamlLoader.Parse<Window>(xaml);
-                var tracker = (InitializationOrderTracker)window.Content;
+                var tracker = (InitializationOrderTracker)window.Content!;
 
                 //ensure binding is set and operational first
                 Assert.Equal(100.0, tracker.Tag);
 
-                Assert.Equal("EndInit 0", tracker.Order.Last());
+                // EndInit should be second-to-last operation, as last operation will be
+                // caused by styling being applied on EndInit.
+                Assert.Equal("EndInit 0", tracker.Order[tracker.Order.Count - 3]);
+
+                // Caused by styling.
+                Assert.Equal("Property FontFamily Changed", tracker.Order[tracker.Order.Count - 2]);
+                Assert.Equal("Property Foreground Changed", tracker.Order[tracker.Order.Count - 1]);
             }
         }
 
@@ -803,14 +760,14 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
 </Window>";
 
                 var window = AvaloniaRuntimeXamlLoader.Parse<Window>(xaml);
-                var tracker = (InitializationOrderTracker)window.Content;
+                var tracker = (InitializationOrderTracker)window.Content!;
 
                 Assert.Equal(0, tracker.InitState);
             }
         }
 
         [Fact]
-        public void DeferedXamlLoader_Should_Preserve_NamespacesContext()
+        public void DeferredXamlLoader_Should_Preserve_NamespacesContext()
         {
             var xaml =
 @"<ContentControl xmlns='https://github.com/avaloniaui'
@@ -828,7 +785,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
 
             Assert.NotNull(template);
 
-            var txt = (TextBlock)template.Build(null);
+            var txt = (TextBlock)template.Build(null)!;
 
             Assert.Equal((object)NonControl.StringProperty, txt.Tag);
         }
@@ -840,11 +797,11 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
             {
                 var xaml = @"
 <Window xmlns='https://github.com/avaloniaui'>
-    <ListBox Items='{Binding Items}' SelectedItems='{Binding SelectedItems}'/>
+    <ListBox ItemsSource='{Binding Items}' SelectedItems='{Binding SelectedItems}'/>
 </Window>";
 
                 var window = AvaloniaRuntimeXamlLoader.Parse<Window>(xaml);
-                var listBox = (ListBox)window.Content;
+                var listBox = (ListBox)window.Content!;
 
                 var vm = new SelectedItemsViewModel()
                 {
@@ -853,7 +810,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
 
                 window.DataContext = vm;
 
-                Assert.Equal(vm.Items, listBox.Items);
+                Assert.Equal(vm.Items, listBox.ItemsSource);
 
                 Assert.Equal(vm.SelectedItems, listBox.SelectedItems);
             }
@@ -872,47 +829,9 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
 </Window>";
 
                 var window = AvaloniaRuntimeXamlLoader.Parse<Window>(xaml);
-                var textBlock = (TextBlock)window.Content;
+                var textBlock = (TextBlock)window.Content!;
 
                 Assert.Equal("Hello World!", textBlock.Text);
-            }
-        }
-
-        [Fact]
-        public void Design_Mode_Properties_Should_Be_Ignored_At_Runtime_And_Set_In_Design_Mode()
-        {
-            using (UnitTestApplication.Start(TestServices.MockWindowingPlatform))
-            {
-                var xaml = @"
-<Window xmlns='https://github.com/avaloniaui' 
-    xmlns:d='http://schemas.microsoft.com/expression/blend/2008'
-    xmlns:mc='http://schemas.openxmlformats.org/markup-compatibility/2006'
-    mc:Ignorable='d'
-    d:DataContext='data-context'
-    d:DesignWidth='123'
-    d:DesignHeight='321'
->
-
-</Window>";
-                foreach (var designMode in new[] {true, false})
-                {
-                    var obj = (Window)AvaloniaRuntimeXamlLoader.Load(xaml, designMode: designMode);
-                    var context = Design.GetDataContext(obj);
-                    var width = Design.GetWidth(obj);
-                    var height = Design.GetHeight(obj);
-                    if (designMode)
-                    {
-                        Assert.Equal("data-context", context);
-                        Assert.Equal(123, width);
-                        Assert.Equal(321, height);
-                    }
-                    else
-                    {
-                        Assert.False(obj.IsSet(Design.DataContextProperty));
-                        Assert.False(obj.IsSet(Design.WidthProperty));
-                        Assert.False(obj.IsSet(Design.HeightProperty));
-                    }
-                }
             }
         }
 
@@ -927,7 +846,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
 </Window>";
 
                 var window = AvaloniaRuntimeXamlLoader.Parse<Window>(xaml);
-                var slider = (Slider)window.Content;
+                var slider = (Slider)window.Content!;
 
                 Assert.Equal(0, slider.Minimum);
                 Assert.Equal(1000, slider.Maximum);
@@ -935,17 +854,129 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
             }
         }
 
+        [Fact]
+        public void Should_Parse_Tip_With_Comment()
+        {
+            var xaml = @"
+                <TextBlock xmlns='https://github.com/avaloniaui' Text='TextBlock with tooltip'>
+                    <ToolTip.Tip>
+                        <!--Comment-->
+                        <ToolTip>
+                            Foo
+                        </ToolTip>
+                    </ToolTip.Tip>
+                </TextBlock>";
+
+            var textBlock = AvaloniaRuntimeXamlLoader.Parse<TextBlock>(xaml);
+
+            var toolTip = ToolTip.GetTip(textBlock) as ToolTip;
+
+            Assert.NotNull(toolTip);
+
+            Assert.Equal("Foo", toolTip.Content);
+        }
+
+        [Fact]
+        public void TextBlock_FontVariations_Is_Parsed_From_String()
+        {
+            // FontVariationSettings has a static Parse(string), which the XAML compiler
+            // picks up for attribute-string conversion — no TypeConverter involved.
+            var xaml = @"<TextBlock xmlns='https://github.com/avaloniaui' FontVariations='wght=700, wdth=85' />";
+
+            var textBlock = AvaloniaRuntimeXamlLoader.Parse<TextBlock>(xaml);
+
+            Assert.Equal(FontVariationSettings.Parse("wght=700, wdth=85"), textBlock.FontVariations);
+        }
+
+        [Fact]
+        public void AddChild_Child_Is_Set()
+        {
+            var xaml = @"<ObjectWithAddChild  xmlns='clr-namespace:Avalonia.Markup.Xaml.UnitTests.Xaml'>Foo</ObjectWithAddChild>";
+
+            var target = AvaloniaRuntimeXamlLoader.Parse<ObjectWithAddChild>(xaml);
+
+            Assert.NotNull(target);
+            Assert.Equal("Foo", target.Child);
+        }
+
+        [Fact]
+        public void AddChildOfT_Child_Is_Set()
+        {
+            var xaml = @"<ObjectWithAddChildOfT  xmlns='clr-namespace:Avalonia.Markup.Xaml.UnitTests.Xaml'>Foo</ObjectWithAddChildOfT>";
+
+            var target = AvaloniaRuntimeXamlLoader.Parse<ObjectWithAddChildOfT>(xaml);
+
+            Assert.NotNull(target);
+            Assert.Null(target.Child);
+            Assert.Equal("Foo", target.Text);
+        }
+
+        [Fact]
+        public void Should_Parse_And_Populate_Type_Without_Public_Ctor()
+        {
+            var xaml = @"<ObjectWithoutPublicCtor xmlns='clr-namespace:Avalonia.Markup.Xaml.UnitTests.Xaml' Test2='World' />";
+            var target = (ObjectWithoutPublicCtor)AvaloniaRuntimeXamlLoader.Load(xaml, rootInstance: new ObjectWithoutPublicCtor("Hello"));
+
+            Assert.NotNull(target);
+            Assert.Equal("World", target.Test2);
+            Assert.Equal("Hello", target.Test1);
+        }
+
+        [Fact]
+        public void Can_Specify_Button_Classes()
+        {
+            var xaml = "<Button xmlns='https://github.com/avaloniaui' Classes='foo bar'/>";
+            var target = (Button)AvaloniaRuntimeXamlLoader.Load(xaml);
+
+            Assert.Contains("foo", target.Classes);
+            Assert.Contains("bar", target.Classes);
+        }
+
+        [Fact]
+        public void Can_Specify_Button_Classes_Longform()
+        {
+            var xaml = @"
+<Button xmlns='https://github.com/avaloniaui'
+        xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
+  <Button.Classes>
+    <x:String>foo</x:String>
+    <x:String>bar</x:String>
+  </Button.Classes>
+</Button>";
+            var target = (Button)AvaloniaRuntimeXamlLoader.Load(xaml);
+
+            Assert.Contains("foo", target.Classes);
+            Assert.Contains("bar", target.Classes);
+        }
+
+        [Fact]
+        public void Can_Specify_Flyout_FlyoutPresenterClasses()
+        {
+            var xaml = "<Flyout xmlns='https://github.com/avaloniaui' FlyoutPresenterClasses='foo bar'/>";
+            var target = (Flyout)AvaloniaRuntimeXamlLoader.Load(xaml);
+
+            Assert.Equal(new[] { "foo", "bar" }, target.FlyoutPresenterClasses);
+        }
+
+        [Fact]
+        public void Trying_To_Bind_ItemsControl_Items_Throws()
+        {
+            var xaml = "<ItemsControl xmlns='https://github.com/avaloniaui' Items='{Binding}'/>";
+
+            Assert.ThrowsAny<XmlException>(() => AvaloniaRuntimeXamlLoader.Load(xaml));
+        }
+
         private class SelectedItemsViewModel : INotifyPropertyChanged
         {
-            public string[] Items { get; set; }
+            public string[]? Items { get; set; }
 
-            public event PropertyChangedEventHandler PropertyChanged;
+            public event PropertyChangedEventHandler? PropertyChanged;
 
             private IList _selectedItems = new AvaloniaList<string>();
 
             public IList SelectedItems
             {
-                get { return _selectedItems; }
+                get => _selectedItems;
                 set
                 {
                     _selectedItems = value;
@@ -954,13 +985,53 @@ namespace Avalonia.Markup.Xaml.UnitTests.Xaml
             }
         }
     }
+
+    public class ObjectWithAddChild : IAddChild
+    {
+        public object? Child { get; set; }
+
+        void IAddChild.AddChild(object child)
+        {
+            Child = child;
+        }
+    }
+
+    public class ObjectWithoutPublicCtor
+    {
+        public ObjectWithoutPublicCtor(string param)
+        {
+            Test1 = param;
+        }
+
+        public string? Test1 { get; set; }
+
+        public string? Test2 { get; set; }
+    }
+
+    public class ObjectWithAddChildOfT : IAddChild, IAddChild<string>
+    {
+        public string? Text { get; set; }
+
+        public object? Child { get; set; }
+
+        void IAddChild.AddChild(object child)
+        {
+            Child = child;
+        }
+
+        void IAddChild<string>.AddChild(string child)
+        {
+            Text = child;
+        }
+    }
+
     public class BasicTestsAttachedPropertyHolder
     {
-        public static AvaloniaProperty<string> FooProperty =
-            AvaloniaProperty.RegisterAttached<BasicTestsAttachedPropertyHolder, AvaloniaObject, string>("Foo");
+        public static AvaloniaProperty<string?> FooProperty =
+            AvaloniaProperty.RegisterAttached<BasicTestsAttachedPropertyHolder, AvaloniaObject, string?>("Foo");
 
-        public static void SetFoo(AvaloniaObject target, string value) => target.SetValue(FooProperty, value);
-        public static string GetFoo(AvaloniaObject target) => (string)target.GetValue(FooProperty);
+        public static void SetFoo(AvaloniaObject target, string? value) => target.SetValue(FooProperty, value);
+        public static string? GetFoo(AvaloniaObject target) => (string?)target.GetValue(FooProperty);
 
     }
 }

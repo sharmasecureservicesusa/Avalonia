@@ -1,40 +1,19 @@
-using Avalonia.Controls;
-using Avalonia.LogicalTree;
-using Avalonia.Markup;
-using Avalonia.Markup.Xaml;
-using Avalonia.Markup.Data;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Avalonia.Data.Converters;
+using Avalonia.Controls;
 using Avalonia.Data;
+using Avalonia.Data.Converters;
+using Avalonia.LogicalTree;
+using ControlCatalog.Models;
 
 namespace ControlCatalog.Pages
 {
-    public class AutoCompleteBoxPage : UserControl
+    public partial class AutoCompleteBoxPage : ContentPage
     {
-        public class StateData
-        {
-            public string Name { get; private set; }
-            public string Abbreviation { get; private set; }
-            public string Capital { get; private set; }
-
-            public StateData(string name, string abbreviatoin, string capital)
-            {
-                Name = name;
-                Abbreviation = abbreviatoin;
-                Capital = capital;
-            }
-
-            public override string ToString()
-            {
-                return Name;
-            }
-        }
-
-        private StateData[] BuildAllStates()
+        private static StateData[] BuildAllStates()
         {
             return new StateData[]
             {
@@ -91,8 +70,8 @@ namespace ControlCatalog.Pages
             };
         }
         public StateData[] States { get; private set; }
-        
-        private LinkedList<string>[] BuildAllSentences()
+
+        private static LinkedList<string>[] BuildAllSentences()
         {
             return new string[]
             {
@@ -108,14 +87,14 @@ namespace ControlCatalog.Pages
 
         public AutoCompleteBoxPage()
         {
-            this.InitializeComponent();
+            InitializeComponent();
 
             States = BuildAllStates();
             Sentences = BuildAllSentences();
 
             foreach (AutoCompleteBox box in GetAllAutoCompleteBox().Where(x => x.Name != "CustomAutocompleteBox"))
             {
-                box.Items = States;
+                box.ItemsSource = States;
             }
 
             var converter = new FuncMultiValueConverter<string, string>(parts =>
@@ -123,19 +102,16 @@ namespace ControlCatalog.Pages
                 return String.Format("{0} ({1})", parts.ToArray());
             });
             var binding = new MultiBinding { Converter = converter };
-            binding.Bindings.Add(new Binding("Name"));
-            binding.Bindings.Add(new Binding("Abbreviation"));
+            binding.Bindings.Add(CompiledBinding.Create<StateData, string>(s => s.Name));
+            binding.Bindings.Add(CompiledBinding.Create<StateData, string>(s => s.Abbreviation));
 
-            var multibindingBox = this.FindControl<AutoCompleteBox>("MultiBindingBox");
-            multibindingBox.ValueMemberBinding = binding;
+            MultiBindingBox.ValueMemberBinding = binding;
 
-            var asyncBox = this.FindControl<AutoCompleteBox>("AsyncBox");
-            asyncBox.AsyncPopulator = PopulateAsync;
+            AsyncBox.AsyncPopulator = PopulateAsync;
 
-            var customAutocompleteBox = this.FindControl<AutoCompleteBox>("CustomAutocompleteBox");
-            customAutocompleteBox.Items = Sentences.SelectMany(x => x);
-            customAutocompleteBox.TextFilter = LastWordContains;
-            customAutocompleteBox.TextSelector = AppendWord;
+            CustomAutocompleteBox.ItemsSource = Sentences.SelectMany(x => x);
+            CustomAutocompleteBox.TextFilter = LastWordContains;
+            CustomAutocompleteBox.TextSelector = AppendWord;
         }
         private IEnumerable<AutoCompleteBox> GetAllAutoCompleteBox()
         {
@@ -144,11 +120,13 @@ namespace ControlCatalog.Pages
                     .OfType<AutoCompleteBox>();
         }
 
-        private bool StringContains(string str, string query)
+        private static bool StringContains(string str, string? query)
         {
+            if (query == null)
+                return false;
             return str.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
         }
-        private async Task<IEnumerable<object>> PopulateAsync(string searchText, CancellationToken cancellationToken)
+        private async Task<IEnumerable<object>> PopulateAsync(string? searchText, CancellationToken cancellationToken)
         {
             await Task.Delay(TimeSpan.FromSeconds(1.5), cancellationToken);
 
@@ -157,45 +135,44 @@ namespace ControlCatalog.Pages
                       .ToList();
         }
 
-        private bool LastWordContains(string searchText, string item)
+        private bool LastWordContains(string? searchText, string? item)
         {
-            var words = searchText.Split(' ');
-            var options = Sentences.Select(x => x.First).ToArray();
+            var words = searchText?.Split(' ') ?? Array.Empty<string>();
+            var options = Sentences.Select(x => x.First)
+                .ToArray<LinkedListNode<string>?>();
             for (var i = 0; i < words.Length; ++i)
             {
                 var word = words[i];
-                for (var j = 0; j < options.Length; ++j)
+                for (var j = 0; word is { } && j < options.Length; ++j)
                 {
-                    var option = options[j];
-                    if (option == null)
-                        continue;
-
-                    if (i == words.Length - 1)
+                    if (options[i] is { } option)
                     {
-                        options[j] = option.Value.ToLower().Contains(word.ToLower()) ? option : null;
-                    }
-                    else
-                    {
-                        options[j] = option.Value.Equals(word, StringComparison.InvariantCultureIgnoreCase) ? option.Next : null;
+                        if (i == words.Length - 1)
+                        {
+                            options[j] = option.Value.ToLower().Contains(word.ToLower()) ? option : null;
+                        }
+                        else
+                        {
+                            options[j] = option.Value.Equals(word, StringComparison.InvariantCultureIgnoreCase) ? option.Next : null;
+                        }
                     }
                 }
             }
 
             return options.Any(x => x != null && x.Value == item);
         }
-        private string AppendWord(string text, string item)
+        private string AppendWord(string? text, string? item)
         {
-            string[] parts = text.Split(' ');
-            if (parts.Length == 0)
-                return item;
+            if (item is { })
+            {
+                string[] parts = text?.Split(' ') ?? Array.Empty<string>();
+                if (parts.Length == 0)
+                    return item;
 
-            parts[parts.Length - 1] = item;
-            return string.Join(" ", parts);
-        }
-
-        private void InitializeComponent()
-        {
-            AvaloniaXamlLoader.Load(this);
+                parts[parts.Length - 1] = item;
+                return string.Join(" ", parts);
+            }
+            return string.Empty;
         }
     }
 }

@@ -5,7 +5,6 @@
 
 using System;
 using Avalonia.Controls.Metadata;
-using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Metadata;
@@ -16,14 +15,14 @@ namespace Avalonia.Controls.Primitives
     [PseudoClasses(":vertical", ":horizontal")]
     public class Track : Control
     {
-        public static readonly DirectProperty<Track, double> MinimumProperty =
-            RangeBase.MinimumProperty.AddOwner<Track>(o => o.Minimum, (o, v) => o.Minimum = v);
+        public static readonly StyledProperty<double> MinimumProperty =
+            RangeBase.MinimumProperty.AddOwner<Track>();
 
-        public static readonly DirectProperty<Track, double> MaximumProperty =
-            RangeBase.MaximumProperty.AddOwner<Track>(o => o.Maximum, (o, v) => o.Maximum = v);
+        public static readonly StyledProperty<double> MaximumProperty =
+            RangeBase.MaximumProperty.AddOwner<Track>();
 
-        public static readonly DirectProperty<Track, double> ValueProperty =
-            RangeBase.ValueProperty.AddOwner<Track>(o => o.Value, (o, v) => o.Value = v);
+        public static readonly StyledProperty<double> ValueProperty =
+            RangeBase.ValueProperty.AddOwner<Track>();
 
         public static readonly StyledProperty<double> ViewportSizeProperty =
             ScrollBar.ViewportSizeProperty.AddOwner<Track>();
@@ -31,31 +30,33 @@ namespace Avalonia.Controls.Primitives
         public static readonly StyledProperty<Orientation> OrientationProperty =
             ScrollBar.OrientationProperty.AddOwner<Track>();
 
-        public static readonly StyledProperty<Thumb> ThumbProperty =
-            AvaloniaProperty.Register<Track, Thumb>(nameof(Thumb));
+        public static readonly StyledProperty<Thumb?> ThumbProperty =
+            AvaloniaProperty.Register<Track, Thumb?>(nameof(Thumb));
 
-        public static readonly StyledProperty<Button> IncreaseButtonProperty =
-            AvaloniaProperty.Register<Track, Button>(nameof(IncreaseButton));
+        public static readonly StyledProperty<Button?> IncreaseButtonProperty =
+            AvaloniaProperty.Register<Track, Button?>(nameof(IncreaseButton));
 
-        public static readonly StyledProperty<Button> DecreaseButtonProperty =
-            AvaloniaProperty.Register<Track, Button>(nameof(DecreaseButton));
+        public static readonly StyledProperty<Button?> DecreaseButtonProperty =
+            AvaloniaProperty.Register<Track, Button?>(nameof(DecreaseButton));
 
         public static readonly StyledProperty<bool> IsDirectionReversedProperty =
             AvaloniaProperty.Register<Track, bool>(nameof(IsDirectionReversed));
 
         public static readonly StyledProperty<bool> IgnoreThumbDragProperty =
-            AvaloniaProperty.Register<Track, bool>(nameof(IsThumbDragHandled));
+            AvaloniaProperty.Register<Track, bool>(nameof(IgnoreThumbDrag));
 
-        private double _minimum;
-        private double _maximum = 100.0;
-        private double _value;
+        public static readonly StyledProperty<bool> DeferThumbDragProperty =
+            AvaloniaProperty.Register<Track, bool>(nameof(DeferThumbDrag));
+
+        private VectorEventArgs? _deferredThumbDrag;
+        private Vector _appliedDragSinceArrange;
 
         static Track()
         {
             ThumbProperty.Changed.AddClassHandler<Track>((x, e) => x.ThumbChanged(e));
             IncreaseButtonProperty.Changed.AddClassHandler<Track>((x, e) => x.ButtonChanged(e));
             DecreaseButtonProperty.Changed.AddClassHandler<Track>((x, e) => x.ButtonChanged(e));
-            AffectsArrange<Track>(MinimumProperty, MaximumProperty, ValueProperty, OrientationProperty);
+            AffectsArrange<Track>(IsDirectionReversedProperty, MinimumProperty, MaximumProperty, ValueProperty, OrientationProperty);
         }
 
         public Track()
@@ -65,63 +66,74 @@ namespace Avalonia.Controls.Primitives
 
         public double Minimum
         {
-            get { return _minimum; }
-            set { SetAndRaise(MinimumProperty, ref _minimum, value); }
+            get => GetValue(MinimumProperty);
+            set => SetValue(MinimumProperty, value);
         }
 
         public double Maximum
         {
-            get { return _maximum; }
-            set { SetAndRaise(MaximumProperty, ref _maximum, value); }
+            get => GetValue(MaximumProperty);
+            set => SetValue(MaximumProperty, value);
         }
 
         public double Value
         {
-            get { return _value; }
-            set { SetAndRaise(ValueProperty, ref _value, value); }
+            get => GetValue(ValueProperty);
+            set => SetValue(ValueProperty, value);
         }
+
+        /// <summary>
+        /// Gets the value of the <see cref="Thumb"/>'s current position. This can differ from <see cref="Value"/> when <see cref="ScrollViewer.IsDeferredScrollingEnabled"/> is true.
+        /// </summary>
+        private double ThumbValue => Value + (_deferredThumbDrag == null ? 0 : ValueFromDistance(_deferredThumbDrag.Vector.X, _deferredThumbDrag.Vector.Y));
 
         public double ViewportSize
         {
-            get { return GetValue(ViewportSizeProperty); }
-            set { SetValue(ViewportSizeProperty, value); }
+            get => GetValue(ViewportSizeProperty);
+            set => SetValue(ViewportSizeProperty, value);
         }
 
         public Orientation Orientation
         {
-            get { return GetValue(OrientationProperty); }
-            set { SetValue(OrientationProperty, value); }
+            get => GetValue(OrientationProperty);
+            set => SetValue(OrientationProperty, value);
         }
 
         [Content]
-        public Thumb Thumb
+        public Thumb? Thumb
         {
-            get { return GetValue(ThumbProperty); }
-            set { SetValue(ThumbProperty, value); }
+            get => GetValue(ThumbProperty);
+            set => SetValue(ThumbProperty, value);
         }
 
-        public Button IncreaseButton
+        public Button? IncreaseButton
         {
-            get { return GetValue(IncreaseButtonProperty); }
-            set { SetValue(IncreaseButtonProperty, value); }
+            get => GetValue(IncreaseButtonProperty);
+            set => SetValue(IncreaseButtonProperty, value);
         }
 
-        public Button DecreaseButton
+        public Button? DecreaseButton
         {
-            get { return GetValue(DecreaseButtonProperty); }
-            set { SetValue(DecreaseButtonProperty, value); }
+            get => GetValue(DecreaseButtonProperty);
+            set => SetValue(DecreaseButtonProperty, value);
         }
 
         public bool IsDirectionReversed
         {
-            get { return GetValue(IsDirectionReversedProperty); }
-            set { SetValue(IsDirectionReversedProperty, value); }
+            get => GetValue(IsDirectionReversedProperty);
+            set => SetValue(IsDirectionReversedProperty, value);
         }
 
-        public bool IsThumbDragHandled
+        public bool IgnoreThumbDrag
         {
-            get { return GetValue(IgnoreThumbDragProperty); }
-            set { SetValue(IgnoreThumbDragProperty, value); }
+            get => GetValue(IgnoreThumbDragProperty);
+            set => SetValue(IgnoreThumbDragProperty, value);
+        }
+
+        public bool DeferThumbDrag
+        {
+            get => GetValue(DeferThumbDragProperty);
+            set => SetValue(DeferThumbDragProperty, value);
         }
 
         private double ThumbCenterOffset { get; set; }
@@ -142,11 +154,11 @@ namespace Avalonia.Controls.Primitives
             // Find distance from center of thumb to given point.
             if (Orientation == Orientation.Horizontal)
             {
-                val = Value + ValueFromDistance(point.X - ThumbCenterOffset, point.Y - (Bounds.Height * 0.5));
+                val = ThumbValue + ValueFromDistance(point.X - ThumbCenterOffset, point.Y - (Bounds.Height * 0.5));
             }
             else
             {
-                val = Value + ValueFromDistance(point.X - (Bounds.Width * 0.5), point.Y - ThumbCenterOffset);
+                val = ThumbValue + ValueFromDistance(point.X - (Bounds.Width * 0.5), point.Y - ThumbCenterOffset);
             }
 
             return Math.Max(Minimum, Math.Min(Maximum, val));
@@ -232,25 +244,22 @@ namespace Avalonia.Controls.Primitives
                 offset = offset.WithY(isDirectionReversed ? decreaseButtonLength + thumbLength : 0.0);
                 pieceSize = pieceSize.WithHeight(increaseButtonLength);
 
-                if (IncreaseButton != null)
-                {
-                    IncreaseButton.Arrange(new Rect(offset, pieceSize));
-                }
+                IncreaseButton?.Arrange(new Rect(offset, pieceSize));
 
                 offset = offset.WithY(isDirectionReversed ? 0.0 : increaseButtonLength + thumbLength);
                 pieceSize = pieceSize.WithHeight(decreaseButtonLength);
 
-                if (DecreaseButton != null)
-                {
-                    DecreaseButton.Arrange(new Rect(offset, pieceSize));
-                }
+                DecreaseButton?.Arrange(new Rect(offset, pieceSize));
 
                 offset = offset.WithY(isDirectionReversed ? decreaseButtonLength : increaseButtonLength);
                 pieceSize = pieceSize.WithHeight(thumbLength);
 
                 if (Thumb != null)
                 {
-                    Thumb.Arrange(new Rect(offset, pieceSize));
+                    var bounds = new Rect(offset, pieceSize);
+                    var adjust = CalculateThumbAdjustment(Thumb, bounds);
+                    Thumb.Arrange(bounds);
+                    Thumb.AdjustDrag(adjust);
                 }
 
                 ThumbCenterOffset = offset.Y + (thumbLength * 0.5);
@@ -264,41 +273,52 @@ namespace Avalonia.Controls.Primitives
                 offset = offset.WithX(isDirectionReversed ? increaseButtonLength + thumbLength : 0.0);
                 pieceSize = pieceSize.WithWidth(decreaseButtonLength);
 
-                if (DecreaseButton != null)
-                {
-                    DecreaseButton.Arrange(new Rect(offset, pieceSize));
-                }
+                DecreaseButton?.Arrange(new Rect(offset, pieceSize));
 
                 offset = offset.WithX(isDirectionReversed ? 0.0 : decreaseButtonLength + thumbLength);
                 pieceSize = pieceSize.WithWidth(increaseButtonLength);
 
-                if (IncreaseButton != null)
-                {
-                    IncreaseButton.Arrange(new Rect(offset, pieceSize));
-                }
+                IncreaseButton?.Arrange(new Rect(offset, pieceSize));
 
                 offset = offset.WithX(isDirectionReversed ? increaseButtonLength : decreaseButtonLength);
                 pieceSize = pieceSize.WithWidth(thumbLength);
 
                 if (Thumb != null)
                 {
-                    Thumb.Arrange(new Rect(offset, pieceSize));
+                    var bounds = new Rect(offset, pieceSize);
+                    var adjust = CalculateThumbAdjustment(Thumb, bounds);
+                    Thumb.Arrange(bounds);
+                    Thumb.AdjustDrag(adjust);
                 }
 
                 ThumbCenterOffset = offset.X + (thumbLength * 0.5);
             }
 
+            _appliedDragSinceArrange = default;
             return arrangeSize;
         }
 
-        protected override void OnPropertyChanged<T>(AvaloniaPropertyChangedEventArgs<T> change)
+        protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
         {
             base.OnPropertyChanged(change);
 
             if (change.Property == OrientationProperty)
             {
-                UpdatePseudoClasses(change.NewValue.GetValueOrDefault<Orientation>());
+                UpdatePseudoClasses(change.GetNewValue<Orientation>());
             }
+            else if (change.Property == DeferThumbDragProperty)
+            {
+                if (!change.GetNewValue<bool>())
+                {
+                    ApplyDeferredThumbDrag();
+                }
+            }
+        }
+
+        private Vector CalculateThumbAdjustment(Thumb thumb, Rect newThumbBounds)
+        {
+            var thumbDelta = newThumbBounds.Position - thumb.Bounds.Position;
+            return _appliedDragSinceArrange - thumbDelta;
         }
 
         private static void CoerceLength(ref double componentLength, double trackLength)
@@ -317,7 +337,7 @@ namespace Avalonia.Controls.Primitives
         {
             double min = Minimum;
             double range = Math.Max(0.0, Maximum - min);
-            double offset = Math.Min(range, Value - min);
+            double offset = Math.Min(range, ThumbValue - min);
 
             double trackLength;
 
@@ -350,7 +370,7 @@ namespace Avalonia.Controls.Primitives
         {
             var min = Minimum;
             var range = Math.Max(0.0, Maximum - min);
-            var offset = Math.Min(range, Value - min);
+            var offset = Math.Min(range, ThumbValue - min);
             var extent = Math.Max(0.0, range) + viewportSize;
             var trackLength = isVertical ? arrangeSize.Height : arrangeSize.Width;
             double thumbMinLength = 10;
@@ -403,20 +423,23 @@ namespace Avalonia.Controls.Primitives
 
         private void ThumbChanged(AvaloniaPropertyChangedEventArgs e)
         {
-            var oldThumb = (Thumb)e.OldValue;
-            var newThumb = (Thumb)e.NewValue;
+            var oldThumb = (Thumb?)e.OldValue;
+            var newThumb = (Thumb?)e.NewValue;
 
             if (oldThumb != null)
             {
+                oldThumb.DragStarted -= ThumbDragStarted;
                 oldThumb.DragDelta -= ThumbDragged;
-
+                oldThumb.DragCompleted -= ThumbDragCompleted;
                 LogicalChildren.Remove(oldThumb);
                 VisualChildren.Remove(oldThumb);
             }
 
             if (newThumb != null)
             {
+                newThumb.DragStarted += ThumbDragStarted;
                 newThumb.DragDelta += ThumbDragged;
+                newThumb.DragCompleted += ThumbDragCompleted;
                 LogicalChildren.Add(newThumb);
                 VisualChildren.Add(newThumb);
             }
@@ -424,8 +447,8 @@ namespace Avalonia.Controls.Primitives
 
         private void ButtonChanged(AvaloniaPropertyChangedEventArgs e)
         {
-            var oldButton = (Button)e.OldValue;
-            var newButton = (Button)e.NewValue;
+            var oldButton = (Button?)e.OldValue;
+            var newButton = (Button?)e.NewValue;
 
             if (oldButton != null)
             {
@@ -440,15 +463,55 @@ namespace Avalonia.Controls.Primitives
             }
         }
 
-        private void ThumbDragged(object sender, VectorEventArgs e)
+        private void ThumbDragStarted(object? sender, VectorEventArgs e) => _appliedDragSinceArrange = default;
+
+        private void ThumbDragged(object? sender, VectorEventArgs e)
         {
-            if (IsThumbDragHandled)
+            if (IgnoreThumbDrag)
                 return;
-                
-            Value = MathUtilities.Clamp(
-                Value + ValueFromDistance(e.Vector.X, e.Vector.Y),
+
+            if (DeferThumbDrag)
+            {
+                _deferredThumbDrag = e;
+                InvalidateArrange();
+            }
+            else
+            {
+                ApplyThumbDrag(e);
+            }
+
+        }
+
+        private void ApplyThumbDrag(VectorEventArgs e)
+        {
+            // Until arrange moves the thumb, its drag vector still includes movement already applied.
+            var drag = e.Vector - _appliedDragSinceArrange;
+            var delta = ValueFromDistance(drag.X, drag.Y);
+            if (MathUtilities.IsZero(delta))
+                return;
+
+            var factor = drag / delta;
+            var oldValue = Value;
+
+            SetCurrentValue(ValueProperty, MathUtilities.Clamp(
+                Value + delta,
                 Minimum,
-                Maximum);
+                Maximum));
+
+            // Accumulate the part of the drag that actually had effect since the last arrange.
+            // Due to clamping, we need to compare the two values instead of using the drag delta.
+            _appliedDragSinceArrange += (Value - oldValue) * factor;
+        }
+
+        private void ThumbDragCompleted(object? sender, EventArgs e) => ApplyDeferredThumbDrag();
+
+        private void ApplyDeferredThumbDrag()
+        {
+            if (_deferredThumbDrag != null)
+            {
+                ApplyThumbDrag(_deferredThumbDrag);
+                _deferredThumbDrag = null;
+            }
         }
 
         private void ShowChildren(bool visible)

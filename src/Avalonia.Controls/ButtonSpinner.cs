@@ -1,7 +1,6 @@
-﻿using System;
 using Avalonia.Controls.Metadata;
 using Avalonia.Controls.Primitives;
-using Avalonia.Data;
+using Avalonia.Reactive;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 
@@ -16,6 +15,8 @@ namespace Avalonia.Controls
     /// <summary>
     /// Represents a spinner control that includes two Buttons.
     /// </summary>
+    [TemplatePart("PART_DecreaseButton", typeof(Button))]
+    [TemplatePart("PART_IncreaseButton", typeof(Button))]
     [PseudoClasses(":left", ":right")]
     public class ButtonSpinner : Spinner
     {
@@ -42,47 +43,44 @@ namespace Avalonia.Controls
             UpdatePseudoClasses(ButtonSpinnerLocation);
         }
 
-        private Button _decreaseButton;
+        private Button? _decreaseButton;
         /// <summary>
         /// Gets or sets the DecreaseButton template part.
         /// </summary>
-        private Button DecreaseButton
+        private Button? DecreaseButton
         {
-            get { return _decreaseButton; }
+            get => _decreaseButton;
             set
             {
                 if (_decreaseButton != null)
                 {
-                    _decreaseButton.Click  -= OnButtonClick;
+                    _decreaseButton.Click -= OnDecreaseButtonClick;
                 }
                 _decreaseButton = value;
                 if (_decreaseButton != null)
                 {
-                    _decreaseButton.Click += OnButtonClick;
+                    _decreaseButton.Click += OnDecreaseButtonClick;
                 }
             }
         }
 
-        private Button _increaseButton;
+        private Button? _increaseButton;
         /// <summary>
         /// Gets or sets the IncreaseButton template part.
         /// </summary>
-        private Button IncreaseButton
+        private Button? IncreaseButton
         {
-            get
-            {
-                return _increaseButton;
-            }
+            get => _increaseButton;
             set
             {
                 if (_increaseButton != null)
                 {
-                    _increaseButton.Click -= OnButtonClick;
+                    _increaseButton.Click -= OnIncreaseButtonClick;
                 }
                 _increaseButton = value;
                 if (_increaseButton != null)
                 {
-                    _increaseButton.Click += OnButtonClick;
+                    _increaseButton.Click += OnIncreaseButtonClick;
                 }
             }
         }
@@ -100,8 +98,8 @@ namespace Avalonia.Controls
         /// </summary>
         public bool AllowSpin
         {
-            get { return GetValue(AllowSpinProperty); }
-            set { SetValue(AllowSpinProperty, value); }
+            get => GetValue(AllowSpinProperty);
+            set => SetValue(AllowSpinProperty, value);
         }
 
         /// <summary>
@@ -109,8 +107,8 @@ namespace Avalonia.Controls
         /// </summary>
         public bool ShowButtonSpinner
         {
-            get { return GetValue(ShowButtonSpinnerProperty); }
-            set { SetValue(ShowButtonSpinnerProperty, value); }
+            get => GetValue(ShowButtonSpinnerProperty);
+            set => SetValue(ShowButtonSpinnerProperty, value);
         }
 
         /// <summary>
@@ -118,8 +116,8 @@ namespace Avalonia.Controls
         /// </summary>
         public Location ButtonSpinnerLocation
         {
-            get { return GetValue(ButtonSpinnerLocationProperty); }
-            set { SetValue(ButtonSpinnerLocationProperty, value); }
+            get => GetValue(ButtonSpinnerLocationProperty);
+            set => SetValue(ButtonSpinnerLocationProperty, value);
         }
 
         /// <inheritdoc />
@@ -159,6 +157,12 @@ namespace Avalonia.Controls
         /// <inheritdoc />
         protected override void OnKeyDown(KeyEventArgs e)
         {
+            // If XY navigation is enabled - do not spin with arrow keys, instead use spinner buttons.
+            if (this.IsAllowedXYNavigationMode(e.KeyDeviceType))
+            {
+                return;
+            }
+
             switch (e.Key)
             {
                 case Key.Up:
@@ -196,24 +200,25 @@ namespace Avalonia.Controls
         protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
         {
             base.OnPointerWheelChanged(e);
-            if (!e.Handled && AllowSpin)
+
+            if (AllowSpin && IsKeyboardFocusWithin)
             {
                 if (e.Delta.Y != 0)
                 {
                     var spinnerEventArgs = new SpinEventArgs(SpinEvent, (e.Delta.Y < 0) ? SpinDirection.Decrease : SpinDirection.Increase, true);
                     OnSpin(spinnerEventArgs);
-                    e.Handled = spinnerEventArgs.Handled;
+                    e.Handled = true;
                 }
             }
         }
 
-        protected override void OnPropertyChanged<T>(AvaloniaPropertyChangedEventArgs<T> change)
+        protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
         {
             base.OnPropertyChanged(change);
 
             if (change.Property == ButtonSpinnerLocationProperty)
             {
-                UpdatePseudoClasses(change.NewValue.GetValueOrDefault<Location>());
+                UpdatePseudoClasses(change.GetNewValue<Location>());
             }
         }
 
@@ -240,8 +245,8 @@ namespace Avalonia.Controls
         {
             if (e.Sender is ButtonSpinner spinner)
             {
-                var oldValue = (bool)e.OldValue;
-                var newValue = (bool)e.NewValue;
+                var oldValue = (bool)e.OldValue!;
+                var newValue = (bool)e.NewValue!;
                 spinner.OnAllowSpinChanged(oldValue, newValue);
             }
         }
@@ -267,12 +272,19 @@ namespace Avalonia.Controls
         /// </summary>
         /// <param name="sender">The event sender.</param>
         /// <param name="e">The event args.</param>
-        private void OnButtonClick(object sender, RoutedEventArgs e)
+        private void OnIncreaseButtonClick(object? sender, RoutedEventArgs e)
         {
             if (AllowSpin)
             {
-                var direction = sender == IncreaseButton ? SpinDirection.Increase : SpinDirection.Decrease;
-                OnSpin(new SpinEventArgs(SpinEvent, direction));
+                OnSpin(new SpinEventArgs(SpinEvent, SpinDirection.Increase));
+            }
+        }
+
+        private void OnDecreaseButtonClick(object? sender, RoutedEventArgs e)
+        {
+            if (AllowSpin)
+            {
+                OnSpin(new SpinEventArgs(SpinEvent, SpinDirection.Decrease));
             }
         }
 

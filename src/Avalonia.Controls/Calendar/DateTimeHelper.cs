@@ -1,10 +1,11 @@
 ﻿// (c) Copyright Microsoft Corporation.
 // This source is subject to the Microsoft Public License (Ms-PL).
-// Please see http://go.microsoft.com/fwlink/?LinkID=131993 for details.
+// Please see https://go.microsoft.com/fwlink/?LinkID=131993 for details.
 // All other rights reserved.
 
 using System;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 
 namespace Avalonia.Controls
@@ -52,7 +53,7 @@ namespace Avalonia.Controls
 
         public static int CompareDays(DateTime dt1, DateTime dt2)
         {
-            return DateTime.Compare(DiscardTime(dt1).Value, DiscardTime(dt2).Value);
+            return DateTime.Compare(DiscardTime(dt1), DiscardTime(dt2));
         }
 
         public static int CompareYearMonth(DateTime dt1, DateTime dt2)
@@ -67,19 +68,12 @@ namespace Avalonia.Controls
 
         public static DateTime DiscardDayTime(DateTime d)
         {
-            int year = d.Year;
-            int month = d.Month;
-            DateTime newD = new DateTime(year, month, 1, 0, 0, 0);
-            return newD;
+            return new DateTime(d.Year, d.Month, 1, 0, 0, 0);
         }
 
-        public static DateTime? DiscardTime(DateTime? d)
+        public static DateTime DiscardTime(DateTime d)
         {
-            if (d == null)
-            {
-                return null;
-            }
-            return d.Value.Date;
+            return d.Date;
         }
 
         public static int EndOfDecade(DateTime date)
@@ -128,28 +122,39 @@ namespace Avalonia.Controls
 
         public static string ToYearMonthPatternString(DateTime date)
         {
-            string result = string.Empty;
-            DateTimeFormatInfo format = GetCurrentDateFormat();
-
-            if (format != null)
-            {
-                result = date.ToString(format.YearMonthPattern, format);
-            }
-
-            return result;
+            var format = GetCurrentDateFormat();
+            return date.ToString(format.YearMonthPattern, format);
         }
 
         public static string ToYearString(DateTime date)
         {
-            string result = string.Empty;
-            DateTimeFormatInfo format = GetCurrentDateFormat();
+            var format = GetCurrentDateFormat();
+            return date.Year.ToString(format);
+        }
 
-            if (format != null)
-            {
-                result = date.Year.ToString(format);
-            }
+        /// <summary>
+        /// Gets the week-of-year number for the specified date.
+        /// </summary>
+        /// <param name="date">The date.</param>
+        /// <param name="rule">The rule that defines what constitutes the first week of the year.</param>
+        /// <param name="firstDayOfWeek">The first day of the week.</param>
+        /// <param name="calendar">the calendar to use.</param>
+        /// <returns>The week number that <paramref name="date"/> falls in.</returns>
+        /// <remarks>
+        /// This method fixes an issue where .NET's Calendar.GetWeekOfYear incorrectly returns week 53 for
+        /// late-December dates that ISO 8601 assigns to week 1 of the next year (e.g. 2018-12-31).
+        /// </remarks>
+        public static int GetWeekOfYear(DateTime date, 
+            CalendarWeekRule rule, 
+            DayOfWeek firstDayOfWeek, 
+            System.Globalization.Calendar calendar)
+        {
+            // .NET's Calendar.GetWeekOfYear incorrectly returns week 53 for late-December dates
+            // that ISO 8601 assigns to week 1 of the next year (e.g. 2018-12-31).
+            if (rule == CalendarWeekRule.FirstFourDayWeek && firstDayOfWeek == DayOfWeek.Monday)
+                return ISOWeek.GetWeekOfYear(date);
 
-            return result;
+            return calendar.GetWeekOfYear(date, rule, firstDayOfWeek);
         }
     }
 }

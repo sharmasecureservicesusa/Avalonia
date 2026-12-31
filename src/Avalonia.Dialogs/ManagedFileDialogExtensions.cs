@@ -1,81 +1,67 @@
-using System.Linq;
-using System.Threading.Tasks;
+using System;
+using System.Runtime.Versioning;
 using Avalonia.Controls;
 using Avalonia.Controls.Platform;
+using Avalonia.Platform.Storage;
 
 namespace Avalonia.Dialogs
 {
+    [SupportedOSPlatform("windows"), SupportedOSPlatform("macos"), SupportedOSPlatform("linux")]
     public static class ManagedFileDialogExtensions
     {
-        private class ManagedSystemDialogImpl<T> : ISystemDialogImpl where T : Window, new()
+        internal class ManagedStorageProviderFactory : IStorageProviderFactory
         {
-            async Task<string[]> Show(SystemDialog d, Window parent, ManagedFileDialogOptions options = null)
+            private readonly ManagedFileDialogOptions? _options;
+
+            public ManagedStorageProviderFactory(ManagedFileDialogOptions? options)
             {
-                var model = new ManagedFileChooserViewModel((FileSystemDialog)d,
-                    options ?? new ManagedFileDialogOptions());
-
-                var dialog = new T
-                {
-                    Content = new ManagedFileChooser(),
-                    Title = d.Title,
-                    DataContext = model
-                };
-
-                dialog.Closed += delegate { model.Cancel(); };
-
-                string[] result = null;
-                
-                model.CompleteRequested += items =>
-                {
-                    result = items;
-                    dialog.Close();
-                };
-
-                model.CancelRequested += dialog.Close;
-
-                await dialog.ShowDialog<object>(parent);
-                return result;
-            }
-
-            public async Task<string[]> ShowFileDialogAsync(FileDialog dialog, Window parent)
-            {
-                return await Show(dialog, parent);
-            }
-
-            public async Task<string> ShowFolderDialogAsync(OpenFolderDialog dialog, Window parent)
-            {
-                return (await Show(dialog, parent))?.FirstOrDefault();
+                _options = options;
             }
             
-            public async Task<string[]> ShowFileDialogAsync(FileDialog dialog, Window parent, ManagedFileDialogOptions options)
+            public IStorageProvider CreateProvider(TopLevel topLevel)
             {
-                return await Show(dialog, parent, options);
+                return new ManagedStorageProvider(topLevel, _options);
             }
         }
-
-        public static TAppBuilder UseManagedSystemDialogs<TAppBuilder>(this TAppBuilder builder)
-            where TAppBuilder : AppBuilderBase<TAppBuilder>, new()
-        {
-            builder.AfterSetup(_ =>
-                AvaloniaLocator.CurrentMutable.Bind<ISystemDialogImpl>().ToSingleton<ManagedSystemDialogImpl<Window>>());
-            return builder;
-        }
-
-        public static TAppBuilder UseManagedSystemDialogs<TAppBuilder, TWindow>(this TAppBuilder builder)
-            where TAppBuilder : AppBuilderBase<TAppBuilder>, new() where TWindow : Window, new()
-        {
-            builder.AfterSetup(_ =>
-                AvaloniaLocator.CurrentMutable.Bind<ISystemDialogImpl>().ToSingleton<ManagedSystemDialogImpl<TWindow>>());
-            return builder;
-        }
-
-        public static Task<string[]> ShowManagedAsync(this OpenFileDialog dialog, Window parent,
-            ManagedFileDialogOptions options = null) => ShowManagedAsync<Window>(dialog, parent, options);
         
-        public static Task<string[]> ShowManagedAsync<TWindow>(this OpenFileDialog dialog, Window parent,
-            ManagedFileDialogOptions options = null) where TWindow : Window, new()
+        public static AppBuilder UseManagedSystemDialogs(this AppBuilder builder)
         {
-            return new ManagedSystemDialogImpl<TWindow>().ShowFileDialogAsync(dialog, parent, options);
+            return builder.UseManagedSystemDialogs(null);
+        }
+
+        public static AppBuilder UseManagedSystemDialogs<TWindow>(this AppBuilder builder)
+            where TWindow : Window, new()
+        {
+            return builder.UseManagedSystemDialogs(() => new TWindow());
+        }
+
+        private static ManagedFileDialogOptions? PrepareOptions(
+            ManagedFileDialogOptions? optionsOverride = null,
+            Func<ContentControl>? customRootFactory = null)
+        {
+            var options = optionsOverride ?? AvaloniaLocator.Current.GetService<ManagedFileDialogOptions>();
+            if (options is not null && customRootFactory is not null)
+            {
+                options = options with { ContentRootFactory = customRootFactory };
+            }
+
+            return options;
+        }
+
+        private static AppBuilder UseManagedSystemDialogs(this AppBuilder builder, Func<ContentControl>? customFactory)
+        {
+            builder.AfterSetup(_ =>
+            {
+                var options = PrepareOptions(null, customFactory);
+                AvaloniaLocator.CurrentMutable.Bind<IStorageProviderFactory>()
+                    .ToConstant(new ManagedStorageProviderFactory(options));
+                if (options?.CustomVolumeInfoProvider is not null)
+                {
+                    AvaloniaLocator.CurrentMutable.Bind<IMountedVolumeInfoProvider>()
+                        .ToConstant(options.CustomVolumeInfoProvider);
+                }
+            });
+            return builder;
         }
     }
 }

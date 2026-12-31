@@ -1,16 +1,18 @@
 ﻿using System;
 using Avalonia.Controls;
 using Avalonia.Data;
-using Avalonia.Markup.Xaml.Converters;
-using Avalonia.Media;
-
-#nullable enable
+using Avalonia.Data.Core;
+using Avalonia.Markup.Xaml.XamlIl.Runtime;
+using Avalonia.Metadata;
+using Avalonia.Styling;
 
 namespace Avalonia.Markup.Xaml.MarkupExtensions
 {
-    public class DynamicResourceExtension : IBinding
+    public sealed class DynamicResourceExtension : BindingBase
     {
         private object? _anchor;
+        private BindingPriority _priority;
+        private ThemeVariant? _themeVariant;
 
         public DynamicResourceExtension()
         {
@@ -21,57 +23,34 @@ namespace Avalonia.Markup.Xaml.MarkupExtensions
             ResourceKey = resourceKey;
         }
 
+        [ConstructorArgument("resourceKey")]
         public object? ResourceKey { get; set; }
 
-        public IBinding ProvideValue(IServiceProvider serviceProvider)
+        public BindingBase ProvideValue(IServiceProvider serviceProvider)
         {
+            if (serviceProvider.IsInControlTemplate())
+                _priority = BindingPriority.Template;
+
             var provideTarget = serviceProvider.GetService<IProvideValueTarget>();
 
-            if (!(provideTarget.TargetObject is IStyledElement))
+            if (provideTarget?.TargetObject is not StyledElement)
             {
-                _anchor = serviceProvider.GetFirstParent<IStyledElement>() ??
+                _anchor = serviceProvider.GetFirstParent<StyledElement>() ??
                     serviceProvider.GetFirstParent<IResourceProvider>() ??
                     (object?)serviceProvider.GetFirstParent<IResourceHost>();
             }
 
+            _themeVariant = StaticResourceExtension.GetDictionaryVariant(
+                serviceProvider.GetService<IAvaloniaXamlIlParentStackProvider>());
+
             return this;
         }
 
-        InstancedBinding? IBinding.Initiate(
-            IAvaloniaObject target,
-            AvaloniaProperty targetProperty,
-            object anchor,
-            bool enableDataValidation)
+        internal override BindingExpressionBase CreateInstance(AvaloniaObject target, AvaloniaProperty? targetProperty, object? anchor)
         {
             if (ResourceKey is null)
-            {
-                return null;
-            }
-
-            var control = target as IResourceHost ?? _anchor as IResourceHost;
-
-            if (control != null)
-            {
-                var source = control.GetResourceObservable(ResourceKey, GetConverter(targetProperty));
-                return InstancedBinding.OneWay(source);
-            }
-            else if (_anchor is IResourceProvider resourceProvider)
-            {
-                var source = resourceProvider.GetResourceObservable(ResourceKey, GetConverter(targetProperty));
-                return InstancedBinding.OneWay(source);
-            }
-
-            return null;
-        }
-
-        private Func<object?, object?>? GetConverter(AvaloniaProperty targetProperty)
-        {
-            if (targetProperty?.PropertyType == typeof(IBrush))
-            {
-                return x => ColorToBrushConverter.Convert(x, typeof(IBrush));
-            }
-
-            return null;
+                throw new InvalidOperationException("DynamicResource must have a ResourceKey.");
+            return new DynamicResourceExpression(ResourceKey, _anchor, _themeVariant, _priority);
         }
     }
 }

@@ -1,8 +1,7 @@
 ﻿using System;
+using System.Runtime.CompilerServices;
 using Avalonia.Controls;
 using Avalonia.Data.Core;
-
-#nullable  enable
 
 namespace Avalonia.Markup.Xaml.MarkupExtensions
 {
@@ -15,20 +14,28 @@ namespace Avalonia.Markup.Xaml.MarkupExtensions
 
         public string Name { get; }
 
-        public object? ProvideValue(IServiceProvider serviceProvider)
+        public object? ProvideValue(IServiceProvider serviceProvider) => ProvideValue(serviceProvider, Name);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static object? ProvideValue(IServiceProvider serviceProvider, string name)
         {
             var nameScope = serviceProvider.GetService<INameScope>();
-            
-            var value = nameScope.FindAsync(Name);
+
+            if (nameScope is null)
+                return null;
+
+            var value = nameScope.FindAsync(name);
 
             if(value.IsCompleted)
                 return value.GetResult();
 
             var provideValueTarget = serviceProvider.GetService<IProvideValueTarget>();
-            var target = provideValueTarget.TargetObject;
 
-            if (provideValueTarget.TargetProperty is IPropertyInfo property) 
+            if (provideValueTarget?.TargetProperty is IPropertyInfo property)
+            {
+                var target = provideValueTarget.TargetObject;
                 value.OnCompleted(() => property.Set(target, value.GetResult()));
+            }
 
             return AvaloniaProperty.UnsetValue;
         }

@@ -5,13 +5,12 @@ using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
-using Avalonia.Visuals.Media.Imaging;
 
 namespace RenderDemo.Pages
 {
     public class RenderTargetBitmapPage : Control
     {
-        private RenderTargetBitmap _bitmap;
+        private RenderTargetBitmap? _bitmap;
 
         protected override void OnAttachedToLogicalTree(LogicalTreeAttachmentEventArgs e)
         {
@@ -21,7 +20,7 @@ namespace RenderDemo.Pages
 
         protected override void OnDetachedFromLogicalTree(LogicalTreeAttachmentEventArgs e)
         {
-            _bitmap.Dispose();
+            _bitmap?.Dispose();
             _bitmap = null;
             base.OnDetachedFromLogicalTree(e);
         }
@@ -29,13 +28,14 @@ namespace RenderDemo.Pages
         readonly Stopwatch _st = Stopwatch.StartNew();
         public override void Render(DrawingContext context)
         {
-            using (var ctxi = _bitmap.CreateDrawingContext(null))
-            using(var ctx = new DrawingContext(ctxi, false))
-            using (ctx.PushPostTransform(Matrix.CreateTranslation(-100, -100)
+            if (_bitmap is null)
+                return;
+
+            using (var ctx = _bitmap.CreateDrawingContext())
+            using (ctx.PushTransform(Matrix.CreateTranslation(-100, -100)
                                          * Matrix.CreateRotation(_st.Elapsed.TotalSeconds)
                                          * Matrix.CreateTranslation(100, 100)))
             {
-                ctxi.Clear(default);
                 ctx.FillRectangle(Brushes.Fuchsia, new Rect(50, 50, 100, 100));
             }
 

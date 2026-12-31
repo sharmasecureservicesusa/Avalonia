@@ -1,72 +1,56 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
-using System.ComponentModel;
-using System.Linq;
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Threading;
+using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Interactivity;
 using Avalonia.Platform;
+using Avalonia.Reactive;
 using Avalonia.Threading;
 
 namespace Avalonia.Controls.ApplicationLifetimes
 {
-    public class ClassicDesktopStyleApplicationLifetime : IClassicDesktopStyleApplicationLifetime, IDisposable
+    public class ClassicDesktopStyleApplicationLifetime :
+        IClassicDesktopStyleApplicationLifetime,
+        ISetupApplicationLifetime,
+        IDisposable
     {
         private int _exitCode;
-        private CancellationTokenSource _cts;
+        private CancellationTokenSource? _cts;
         private bool _isShuttingDown;
-        private HashSet<Window> _windows = new HashSet<Window>();
-
-        private static ClassicDesktopStyleApplicationLifetime _activeLifetime;
-        static ClassicDesktopStyleApplicationLifetime()
-        {
-            Window.WindowOpenedEvent.AddClassHandler(typeof(Window), OnWindowOpened);
-            Window.WindowClosedEvent.AddClassHandler(typeof(Window), WindowClosedEvent);
-        }
-
-        private static void WindowClosedEvent(object sender, RoutedEventArgs e)
-        {
-            _activeLifetime?._windows.Remove((Window)sender);
-            _activeLifetime?.HandleWindowClosed((Window)sender);
-        }
-
-        private static void OnWindowOpened(object sender, RoutedEventArgs e)
-        {
-            _activeLifetime?._windows.Add((Window)sender);
-        }
-
-        public ClassicDesktopStyleApplicationLifetime()
-        {
-            if (_activeLifetime != null)
-                throw new InvalidOperationException(
-                    "Can not have multiple active ClassicDesktopStyleApplicationLifetime instances and the previously created one was not disposed");
-            _activeLifetime = this;
-        }
+        private readonly AvaloniaList<Window> _windows = new();
+        private CompositeDisposable? _globalEventsSubscriptions;
+        private bool _beforeInitCalled;
+        private bool _afterInitCalled;
+        private IPlatformLifetimeEventsImpl? _platformLifetimeEventsImpl;
 
         /// <inheritdoc/>
-        public event EventHandler<ControlledApplicationLifetimeStartupEventArgs> Startup;
+        public event EventHandler<ControlledApplicationLifetimeStartupEventArgs>? Startup;
 
         /// <inheritdoc/>
-        public event EventHandler<ShutdownRequestedEventArgs> ShutdownRequested;
+        public event EventHandler<ShutdownRequestedEventArgs>? ShutdownRequested;
 
         /// <inheritdoc/>
-        public event EventHandler<ControlledApplicationLifetimeExitEventArgs> Exit;
+        public event EventHandler<ControlledApplicationLifetimeExitEventArgs>? Exit;
 
         /// <summary>
         /// Gets the arguments passed to the AppBuilder Start method.
         /// </summary>
-        public string[] Args { get; set; }
+        public string[]? Args { get; set; }
         
         /// <inheritdoc/>
         public ShutdownMode ShutdownMode { get; set; }
         
         /// <inheritdoc/>
-        public Window MainWindow { get; set; }
+        public Window? MainWindow { get; set; }
 
-        public IReadOnlyList<Window> Windows => _windows.ToList();
+        /// <inheritdoc />
+        public IReadOnlyList<Window> Windows => _windows;
 
-        private void HandleWindowClosed(Window window)
+        private void HandleWindowClosed(Window? window)
         {
             if (window == null)
                 return;
@@ -75,102 +59,248 @@ namespace Avalonia.Controls.ApplicationLifetimes
                 return;
 
             if (ShutdownMode == ShutdownMode.OnLastWindowClose && _windows.Count == 0)
-                Shutdown();
-            else if (ShutdownMode == ShutdownMode.OnMainWindowClose && window == MainWindow)
-                Shutdown();
+                TryShutdown();
+            else if (ShutdownMode == ShutdownMode.OnMainWindowClose && ReferenceEquals(window, MainWindow))
+                TryShutdown();
         }
 
         public void Shutdown(int exitCode = 0)
         {
-            if (_isShuttingDown)
-                throw new InvalidOperationException("Application is already shutting down.");
-            
-            _exitCode = exitCode;
-            _isShuttingDown = true;
-
-            try
-            {
-                foreach (var w in Windows)
-                    w.Close();
-                var e = new ControlledApplicationLifetimeExitEventArgs(exitCode);
-                Exit?.Invoke(this, e);
-                _exitCode = e.ApplicationExitCode;                
-            }
-            finally
-            {
-                _cts?.Cancel();
-                _cts = null;
-                _isShuttingDown = false;
-            }
+            DoShutdown(new ShutdownRequestedEventArgs(), true, true, exitCode);
         }
-        
-        
+
+        public bool TryShutdown(int exitCode = 0)
+        {
+            return DoShutdown(new ShutdownRequestedEventArgs(), true, false, exitCode);
+        }
+
+        private void SubscribeGlobalEvents()
+        {
+            Debug.Assert(_globalEventsSubscriptions is null);
+
+            _globalEventsSubscriptions = new CompositeDisposable(
+                Window.WindowOpenedEvent.AddClassHandler(typeof(Window), (sender, _) =>
+                {
+                    var window = (Window)sender!;
+                    if (!_windows.Contains(window))
+                    {
+                        _windows.Add(window);
+                    }
+                }),
+                Window.WindowClosedEvent.AddClassHandler(typeof(Window), (sender, _) =>
+                {
+                    var window = (Window)sender!;
+                    _windows.Remove(window);
+                    HandleWindowClosed(window);
+                }));            
+        }
+
+        private void BeforeInit()
+        {
+            if (_beforeInitCalled)
+                return;
+
+            _beforeInitCalled = true;
+            SubscribeGlobalEvents();
+        }
+
+        void ISetupApplicationLifetime.BeforeAppInit()
+            => BeforeInit();
+
+        private void AfterInit()
+        {
+            if (_afterInitCalled)
+                return;
+
+            _afterInitCalled = true;
+
+            _platformLifetimeEventsImpl = AvaloniaLocator.Current.GetService<IPlatformLifetimeEventsImpl>();
+            _platformLifetimeEventsImpl?.ShutdownRequested += OnShutdownRequested;
+        }
+
+        void ISetupApplicationLifetime.AfterAppInit()
+        {
+            AfterInit();
+        }
+
         public int Start(string[] args)
         {
+            return StartCore(args);
+        }
+
+        /// <summary>
+        /// Since the lifetime must be set up/prepared with 'args' before executing Start(), an overload with no parameters seems more suitable for integrating with some lifetime manager providers, such as MS HostApplicationBuilder.
+        /// </summary>
+        /// <returns>exit code</returns>
+        public int Start()
+        {
+            return StartCore(Args ?? Array.Empty<string>());
+        }
+
+        internal int StartCore(string[] args)
+        {
+            // Before/AfterInit should have been called from ISetupApplicationLifetime.
+            // If somehow they weren't (e.g., for a manually started lifetime), do it now.
+            BeforeInit();
+            AfterInit();
             Startup?.Invoke(this, new ControlledApplicationLifetimeStartupEventArgs(args));
 
-            var options = AvaloniaLocator.Current.GetService<ClassicDesktopStyleApplicationLifetimeOptions>();
-            
-            if(options != null && options.ProcessUrlActivationCommandLine && args.Length > 0)
-            {
-                ((IApplicationPlatformEvents)Application.Current).RaiseUrlsOpened(args);
-            }
-
-            var lifetimeEvents = AvaloniaLocator.Current.GetService<IPlatformLifetimeEventsImpl>(); 
-
-            if (lifetimeEvents != null)
-                lifetimeEvents.ShutdownRequested += OnShutdownRequested;
-
             _cts = new CancellationTokenSource();
-            MainWindow?.Show();
-            Dispatcher.UIThread.MainLoop(_cts.Token);
+            var token = _cts.Token;
+
+            // Note due to a bug in the JIT we wrap this in a method, otherwise MainWindow
+            // gets stuffed into a local var and can not be GCed until after the program stops.
+            // this method never exits until program end.
+            ShowMainWindow();
+
+            if (!token.IsCancellationRequested)
+                Dispatcher.UIThread.MainLoop(token);
             Environment.ExitCode = _exitCode;
             return _exitCode;
         }
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void ShowMainWindow()
+        {
+            MainWindow?.Show();
+        }
+
         public void Dispose()
         {
-            if (_activeLifetime == this)
-                _activeLifetime = null;
+            _globalEventsSubscriptions?.Dispose();
+            _globalEventsSubscriptions = null;
+
+            _platformLifetimeEventsImpl?.ShutdownRequested -= OnShutdownRequested;
+            _platformLifetimeEventsImpl = null;
+        }
+
+        private bool DoShutdown(
+            ShutdownRequestedEventArgs e,
+            bool isProgrammatic,
+            bool force = false,
+            int exitCode = 0)
+        {
+            if (!force)
+            {
+                ShutdownRequested?.Invoke(this, e);
+
+                if (e.Cancel)
+                    return false;
+
+                if (_isShuttingDown)
+                    throw new InvalidOperationException("Application is already shutting down.");
+            }
+
+            _exitCode = exitCode;
+            _isShuttingDown = true;
+            var shutdownCancelled = false;
+
+            try
+            {
+                // When an OS shutdown request is received, try to close all non-owned windows. Windows can cancel
+                // shutdown by setting e.Cancel = true in the Closing event. Owned windows will be shutdown by their
+                // owners.
+                foreach (var w in new List<Window>(_windows))
+                {
+                    if (w.Owner is null)
+                    {
+                        var ignoreCancel = force || (ShutdownMode == ShutdownMode.OnMainWindowClose && w != MainWindow);
+                        var reason = e.IsOSShutdown ?
+                            WindowCloseReason.OSShutdown :
+                            WindowCloseReason.ApplicationShutdown;
+                        w.CloseCore(reason, isProgrammatic, ignoreCancel);
+                    }
+                }
+
+                if (!force && Windows.Count > 0)
+                {
+                    e.Cancel = true;
+                    shutdownCancelled = true;
+                    return false;
+                }
+
+                var args = new ControlledApplicationLifetimeExitEventArgs(exitCode);
+                Exit?.Invoke(this, args);
+                _exitCode = args.ApplicationExitCode;                
+            }
+            finally
+            {
+                _isShuttingDown = false;
+
+                if (!shutdownCancelled)
+                {
+                    e.WillExitMainLoop = _cts is not null;
+
+                    _cts?.Cancel();
+                    _cts = null;
+                    Dispatcher.UIThread.InvokeShutdown();
+                }
+            }
+
+            return true;
         }
         
-        private void OnShutdownRequested(object sender, ShutdownRequestedEventArgs e)
-        {
-            ShutdownRequested?.Invoke(this, e);
-
-            if (e.Cancel)
-                return;
-
-            // When an OS shutdown request is received, try to close all non-owned windows. Windows can cancel
-            // shutdown by setting e.Cancel = true in the Closing event. Owned windows will be shutdown by their
-            // owners.
-            foreach (var w in Windows)
-                if (w.Owner is null)
-                    w.Close();
-            if (Windows.Count > 0)
-                e.Cancel = true;
-        }
-    }
-    
-    public class ClassicDesktopStyleApplicationLifetimeOptions
-    {
-        public bool ProcessUrlActivationCommandLine { get; set; }
+        private void OnShutdownRequested(object? sender, ShutdownRequestedEventArgs e) => DoShutdown(e, false);
     }
 }
 
 namespace Avalonia
 {
+    /// <summary>
+    /// IClassicDesktopStyleApplicationLifetime related AppBuilder extensions.
+    /// </summary>
     public static class ClassicDesktopStyleApplicationLifetimeExtensions
     {
-        public static int StartWithClassicDesktopLifetime<T>(
-            this T builder, string[] args, ShutdownMode shutdownMode = ShutdownMode.OnLastWindowClose)
-            where T : AppBuilderBase<T>, new()
+        private static ClassicDesktopStyleApplicationLifetime CreateLifetime(
+            string[] args,
+            Action<IClassicDesktopStyleApplicationLifetime>? lifetimeBuilder)
         {
-            var lifetime = new ClassicDesktopStyleApplicationLifetime()
-            {
-                Args = args,
-                ShutdownMode = shutdownMode
-            };
+            var lifetime = new ClassicDesktopStyleApplicationLifetime { Args = args };
+            lifetimeBuilder?.Invoke(lifetime);
+            return lifetime;
+        }
+
+        /// <summary>
+        /// Setups the Application with a IClassicDesktopStyleApplicationLifetime, but doesn't show the main window and doesn't run application main loop.
+        /// </summary>
+        /// <param name="builder">Application builder.</param>
+        /// <param name="args">Startup arguments.</param>
+        /// <param name="lifetimeBuilder">Lifetime builder to modify the lifetime before application started.</param>
+        /// <returns>Exit code.</returns>
+        public static AppBuilder SetupWithClassicDesktopLifetime(this AppBuilder builder, string[] args,
+            Action<IClassicDesktopStyleApplicationLifetime>? lifetimeBuilder = null)
+        {
+            var lifetime = CreateLifetime(args, lifetimeBuilder);
+            return builder.SetupWithLifetime(lifetime);
+        }
+
+        /// <summary>
+        /// Starts the Application with a IClassicDesktopStyleApplicationLifetime, shows main window and runs application main loop.
+        /// </summary>
+        /// <param name="builder">Application builder.</param>
+        /// <param name="args">Startup arguments.</param>
+        /// <param name="lifetimeBuilder">Lifetime builder to modify the lifetime before application started.</param>
+        /// <returns>Exit code.</returns>
+        public static int StartWithClassicDesktopLifetime(
+            this AppBuilder builder, string[] args,
+            Action<IClassicDesktopStyleApplicationLifetime>? lifetimeBuilder = null)
+        {
+            var lifetime = CreateLifetime(args, lifetimeBuilder);
+            builder.SetupWithLifetime(lifetime);
+            return lifetime.Start(args);
+        }
+
+        /// <summary>
+        /// Starts the Application with a IClassicDesktopStyleApplicationLifetime, shows main window and runs application main loop.
+        /// </summary>
+        /// <param name="builder">Application builder.</param>
+        /// <param name="args">Startup arguments.</param>
+        /// <param name="shutdownMode">Lifetime shutdown mode.</param>
+        /// <returns>Exit code.</returns>
+        public static int StartWithClassicDesktopLifetime(
+            this AppBuilder builder, string[] args, ShutdownMode shutdownMode)
+        {
+            var lifetime = CreateLifetime(args, l => l.ShutdownMode = shutdownMode);
             builder.SetupWithLifetime(lifetime);
             return lifetime.Start(args);
         }

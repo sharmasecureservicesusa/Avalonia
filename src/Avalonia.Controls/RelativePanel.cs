@@ -4,8 +4,6 @@ using System.Collections.Generic;
 using System.Linq;
 using Avalonia.Layout;
 
-#nullable enable
-
 namespace Avalonia.Controls
 {
     /// <summary>
@@ -23,7 +21,7 @@ namespace Avalonia.Controls
 
             if (dependency is Layoutable layoutable)
             {
-                if (Children.Contains((ILayoutable)layoutable))
+                if (Children.Contains(layoutable))
                     return layoutable;
 
                 throw new ArgumentException($"RelativePanel error: Element does not exist in the current context: {property.Name}");
@@ -35,10 +33,8 @@ namespace Avalonia.Controls
         protected override Size MeasureOverride(Size availableSize)
         {
             _childGraph.Clear();
-            foreach (Layoutable child in Children)
+            foreach (var child in Children)
             {
-                if (child == null)
-                    continue;
                 var node = _childGraph.AddNode(child);
 
                 node.AlignLeftWithNode = _childGraph.AddLink(node, GetDependencyElement(AlignLeftWithProperty, child));
@@ -53,17 +49,18 @@ namespace Avalonia.Controls
 
                 node.AlignHorizontalCenterWith = _childGraph.AddLink(node, GetDependencyElement(AlignHorizontalCenterWithProperty, child));
                 node.AlignVerticalCenterWith = _childGraph.AddLink(node, GetDependencyElement(AlignVerticalCenterWithProperty, child));
-
             }
+
             _childGraph.Measure(availableSize);
 
             _childGraph.Reset(false);
-            var calcWidth = Width.IsNaN() && HorizontalAlignment != HorizontalAlignment.Stretch;
-            var calcHeight = Height.IsNaN() && VerticalAlignment != VerticalAlignment.Stretch;
+            var calcWidth = Width.IsNaN() && (HorizontalAlignment != HorizontalAlignment.Stretch);
+            var calcHeight = Height.IsNaN() && (VerticalAlignment != VerticalAlignment.Stretch);
 
             var boundingSize = _childGraph.GetBoundingSize(calcWidth, calcHeight);
             _childGraph.Reset();
             _childGraph.Measure(boundingSize);
+            
             return boundingSize;
         }
 
@@ -173,6 +170,7 @@ namespace Avalonia.Controls
                                 prevSize = prevSize.WithWidth(prevSize.Width + prevNode.OriginDesiredSize.Width);
                                 prevNode.HorizontalOffsetFlag = true;
                             }
+
                             if (node.VerticalOffsetFlag)
                             {
                                 prevNode.VerticalOffsetFlag = true;
@@ -188,6 +186,7 @@ namespace Avalonia.Controls
                                 prevSize = prevSize.WithHeight(prevSize.Height + node.OriginDesiredSize.Height);
                                 prevNode.VerticalOffsetFlag = true;
                             }
+
                             if (node.HorizontalOffsetFlag)
                             {
                                 prevNode.HorizontalOffsetFlag = true;
@@ -271,16 +270,16 @@ namespace Avalonia.Controls
                         MeasureChild(node);
                         continue;
                     }
-                    
+
                     if (node.OutgoingNodes.All(item => item.Measured))
                     {
                         MeasureChild(node);
                         continue;
                     }
-                    
+
                     if (!set.Add(node.Element))
                         throw new Exception("RelativePanel error: Circular dependency detected. Layout could not complete.");
-                    
+
                     Measure(node.OutgoingNodes, set);
 
                     if (!node.Measured)
@@ -334,7 +333,25 @@ namespace Avalonia.Controls
                         : node.AlignBottomWithNode.Bottom * 0.5;
                 }
 
-                var availableHeight = AvailableSize.Height - node.Top - node.Bottom;
+                if (node.BelowNode != null)
+                {
+                    if (node.Top.IsNaN())
+                    {
+                        node.Top = AvailableSize.Height - node.BelowNode.Bottom;
+                    }
+                }
+                
+                if (node.RightOfNode != null)
+                {
+                    if (node.Left.IsNaN())
+                    {
+                        node.Left = AvailableSize.Width - node.RightOfNode.Right;
+                    }
+                }
+                
+                var availableHeight = double.IsInfinity(AvailableSize.Height)
+                    ? AvailableSize.Height
+                    : AvailableSize.Height - node.Top - node.Bottom;
                 if (availableHeight.IsNaN())
                 {
                     availableHeight = AvailableSize.Height;
@@ -349,7 +366,9 @@ namespace Avalonia.Controls
                     }
                 }
 
-                var availableWidth = AvailableSize.Width - node.Left - node.Right;
+                var availableWidth = double.IsInfinity(AvailableSize.Width)
+                    ? AvailableSize.Width
+                    : AvailableSize.Width - node.Left - node.Right;
                 if (availableWidth.IsNaN())
                 {
                     availableWidth = AvailableSize.Width;
@@ -384,10 +403,6 @@ namespace Avalonia.Controls
                         node.Right = node.RightOfNode.Right - childSize.Width;
                     }
 
-                    if (node.Left.IsNaN())
-                    {
-                        node.Left = AvailableSize.Width - node.RightOfNode.Right;
-                    }
                 }
 
                 if (node.BelowNode != null)
@@ -397,10 +412,6 @@ namespace Avalonia.Controls
                         node.Bottom = node.BelowNode.Bottom - childSize.Height;
                     }
 
-                    if (node.Top.IsNaN())
-                    {
-                        node.Top = AvailableSize.Height - node.BelowNode.Bottom;
-                    }
                 }
 
                 if (node.AlignHorizontalCenterWith != null)
@@ -509,8 +520,11 @@ namespace Avalonia.Controls
                     boundingSize = boundingSize.WithHeight(Math.Max(boundingSize.Height, size.Height));
                 }
 
-                boundingSize = boundingSize.WithWidth(calcWidth ? boundingSize.Width : AvailableSize.Width);
-                boundingSize = boundingSize.WithHeight(calcHeight ? boundingSize.Height : AvailableSize.Height);
+                var availableWidth = double.IsInfinity(AvailableSize.Width) ? boundingSize.Width : AvailableSize.Width;
+                var availableHeight = double.IsInfinity(AvailableSize.Height) ? boundingSize.Height : AvailableSize.Height;
+
+                boundingSize = boundingSize.WithWidth(calcWidth ? boundingSize.Width : availableWidth);
+                boundingSize = boundingSize.WithHeight(calcHeight ? boundingSize.Height : availableHeight);
                 return boundingSize;
             }
         }

@@ -1,7 +1,9 @@
 <UserControl 
   xmlns="https://github.com/avaloniaui" 
   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  xmlns:viewModels="using:RenderDemo.ViewModels"
   x:Class="RenderDemo.Pages.TransitionsPage"
+  x:DataType="viewModels:AnimationsPageViewModel"
   MaxWidth="600">
   <UserControl.Styles>
     <Styles>
@@ -226,7 +228,7 @@
           </Transitions>
         </Setter>
         <Setter Property="Background" >
-          <RadialGradientBrush Center="50%,50%" Radius="0.5">
+          <RadialGradientBrush Center="50%,50%" RadiusX="50%" RadiusY="50%">
             <GradientStop Offset="0" Color="Red"/>
             <GradientStop Offset="1" Color="Blue"/>
           </RadialGradientBrush>
@@ -235,7 +237,7 @@
 
       <Style Selector="Border.Rect14:pointerover">
         <Setter Property="Background" >
-          <RadialGradientBrush Center="30%,30%" Radius="0.2">
+          <RadialGradientBrush Center="30%,30%" RadiusX="20%" RadiusY="20%">
             <GradientStop Offset="0" Color="Green"/>
             <GradientStop Offset="1" Color="Yellow"/>
           </RadialGradientBrush>
@@ -246,12 +248,8 @@
 
   <Grid>
     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" ClipToBounds="False">
-      <StackPanel.Clock>
-        <Clock />
-      </StackPanel.Clock>
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="20">
         <TextBlock VerticalAlignment="Center">Hover to activate Transitions.</TextBlock>
-        <Button Content="{Binding PlayStateText}" Command="{Binding TogglePlayState}" Click="ToggleClock" />
       </StackPanel>
       <WrapPanel ClipToBounds="False">
         <Border Classes="Test Rect1" Background="DarkRed"/>

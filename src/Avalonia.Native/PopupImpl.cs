@@ -1,4 +1,4 @@
-﻿using System;
+﻿using Avalonia.Controls;
 using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Native.Interop;
 using Avalonia.Platform;
@@ -7,32 +7,56 @@ namespace Avalonia.Native
 {
     class PopupImpl : WindowBaseImpl, IPopupImpl
     {
-        private readonly IAvaloniaNativeFactory _factory;
-        private readonly AvaloniaNativePlatformOptions _opts;
-        private readonly AvaloniaNativePlatformOpenGlInterface _glFeature;
-        private readonly IWindowBaseImpl _parent;
+        private readonly ITopLevelImpl _parent;
+        private readonly IAvnPopup _native;
 
         public PopupImpl(IAvaloniaNativeFactory factory,
-            AvaloniaNativePlatformOptions opts,
-            AvaloniaNativePlatformOpenGlInterface glFeature,
-            IWindowBaseImpl parent) : base(opts, glFeature)
+            ITopLevelImpl parent) : base(factory)
         {
-            _factory = factory;
-            _opts = opts;
-            _glFeature = glFeature;
             _parent = parent;
+            
             using (var e = new PopupEvents(this))
             {
-                var context = _opts.UseGpu ? glFeature?.MainContext : null;
-                Init(factory.CreatePopup(e, context?.Context), factory.CreateScreens(), context);
+                Init(new MacOSTopLevelHandle(_native = factory.CreatePopup(e)));
             }
+            
             PopupPositioner = new ManagedPopupPositioner(new ManagedPopupPositionerPopupImplHelper(parent, MoveResize));
+
+            while (parent is PopupImpl popupImpl)
+            {
+                parent = popupImpl._parent;
+            }
+
+            if (parent is WindowBaseImpl windowBaseImpl)
+            {
+                Native!.SetParent(windowBaseImpl.Native);
+            }
+            
+            //Use the parent's input context to process events
+            if (parent is TopLevelImpl topLevelImpl)
+            {
+                InputMethod = topLevelImpl.InputMethod;
+            }
+        }
+
+        internal ITopLevelImpl ParentTopLevel => _parent;
+
+        public override void Dispose()
+        {
+            Native!.SetParent(null);
+            
+            base.Dispose();
+        }
+
+        internal sealed override void Init(MacOSTopLevelHandle handle)
+        {
+            base.Init(handle);
         }
 
         private void MoveResize(PixelPoint position, Size size, double scaling)
         {
             Position = position;
-            Resize(size, PlatformResizeReason.Layout);
+            Resize(size, WindowResizeReason.Layout);
             //TODO: We ignore the scaling override for now
         }
 
@@ -58,22 +82,37 @@ namespace Avalonia.Native
             void IAvnWindowEvents.WindowStateChanged(AvnWindowState state)
             {
             }
+
+            void IAvnWindowEvents.TrafficLightsSizeChanged(AvnSize size)
+            {
+            }
         }
 
-        public override void Show(bool activate, bool isDialog)
-        {
-            var parent = _parent;
-            while (parent is PopupImpl p) 
-                parent = p._parent;
-            if (parent is WindowImpl w)
-                w.Native.TakeFocusFromChildren();
-            base.Show(false, isDialog);
-        }
-
-        public override IPopupImpl CreatePopup() => new PopupImpl(_factory, _opts, _glFeature, this);
+        public override IPopupImpl CreatePopup() => new PopupImpl(Factory, this);
 
         public void SetWindowManagerAddShadowHint(bool enabled)
         {
+        }
+
+        public void SetHitTestVisible(bool isHitTestVisible)
+        {
+            _native.SetHitTestVisible(isHitTestVisible.AsComBool());
+        }
+
+        public void TakeFocus()
+        {
+            var parent = _parent;
+
+            while (parent != null)
+            {
+                if (parent is PopupImpl popup)
+                    parent = popup._parent;
+                else
+                    break;
+            }
+            
+            if (parent is WindowImpl w)
+                w.Native.TakeFocusFromChildren();
         }
 
         public IPopupPositioner PopupPositioner { get; }

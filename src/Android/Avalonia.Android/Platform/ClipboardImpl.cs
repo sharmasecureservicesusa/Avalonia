@@ -1,57 +1,72 @@
 using System;
 using System.Threading.Tasks;
-
 using Android.Content;
-using Android.Runtime;
-using Android.Views;
-
 using Avalonia.Input;
 using Avalonia.Input.Platform;
-using Avalonia.Platform;
+using static Avalonia.Android.Platform.Specific.Helpers.ClipDataHelper;
 
 namespace Avalonia.Android.Platform
 {
-    internal class ClipboardImpl : IClipboard
+    internal sealed class ClipboardImpl(ClipboardManager? clipboardManager, Context? context)
+        : IClipboardImpl
     {
-        private Context context = (AvaloniaLocator.Current.GetService<IWindowImpl>() as View).Context;
+        private readonly ClipboardManager? _clipboardManager = clipboardManager;
+        private readonly Context? _context = context;
 
-        private ClipboardManager ClipboardManager
+        public Task<IAsyncDataTransfer?> TryGetDataAsync()
         {
-            get
+            try
             {
-                return this.context.GetSystemService(Context.ClipboardService).JavaCast<ClipboardManager>();
+                return Task.FromResult<IAsyncDataTransfer?>(TryGetData());
+            }
+            catch (Exception ex)
+            {
+                return Task.FromException<IAsyncDataTransfer?>(ex);
             }
         }
 
-        public Task<string> GetTextAsync()
+        private ClipDataToDataTransferWrapper? TryGetData()
+            => _clipboardManager?.PrimaryClip is { } clipData ?
+                new ClipDataToDataTransferWrapper(clipData, _context) :
+                null;
+
+        public async Task SetDataAsync(IAsyncDataTransfer dataTransfer)
         {
-            if (ClipboardManager.HasPrimaryClip)
+            if (_clipboardManager is null)
+                return;
+
+            var clipData = await GetClipData(dataTransfer, this);
+            if (clipData is null)
             {
-                return Task.FromResult<string>(ClipboardManager.PrimaryClip.GetItemAt(0).Text);
+                Clear();
+                return;
             }
 
-            return Task.FromResult<string>(null);
-        }
-
-        public Task SetTextAsync(string text)
-        {
-            ClipData clip = ClipData.NewPlainText("text", text);
-            ClipboardManager.PrimaryClip = clip;
-
-            return Task.FromResult<object>(null);
+            _clipboardManager.PrimaryClip = clipData;
         }
 
         public Task ClearAsync()
         {
-            ClipboardManager.PrimaryClip = null;
-
-            return Task.FromResult<object>(null);
+            try
+            {
+                Clear();
+                return Task.CompletedTask;
+            }
+            catch (Exception ex)
+            {
+                return Task.FromException(ex);
+            }
         }
 
-        public Task SetDataObjectAsync(IDataObject data) => throw new PlatformNotSupportedException();
+        private void Clear()
+        {
+            if (_clipboardManager is null)
+                return;
 
-        public Task<string[]> GetFormatsAsync() => throw new PlatformNotSupportedException();
-
-        public Task<object> GetDataAsync(string format) => throw new PlatformNotSupportedException();
+            if (OperatingSystem.IsAndroidVersionAtLeast(28))
+                _clipboardManager.ClearPrimaryClip();
+            else
+                _clipboardManager.PrimaryClip = ClipData.NewPlainText(null, string.Empty);
+        }
     }
 }

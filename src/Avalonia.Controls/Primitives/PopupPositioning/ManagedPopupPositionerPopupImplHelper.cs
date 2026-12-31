@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Avalonia.Metadata;
 using Avalonia.Platform;
 
 namespace Avalonia.Controls.Primitives.PopupPositioning
@@ -8,23 +9,36 @@ namespace Avalonia.Controls.Primitives.PopupPositioning
     /// <summary>
     /// This class is used to simplify integration of IPopupImpl implementations with popup positioner
     /// </summary>
+    [PrivateApi]
     public class ManagedPopupPositionerPopupImplHelper : IManagedPopupPositionerPopup 
     {
-        private readonly IWindowBaseImpl _parent;
+        private readonly ITopLevelImpl _parent;
 
         public delegate void MoveResizeDelegate(PixelPoint position, Size size, double scaling);
         private readonly MoveResizeDelegate _moveResize;
 
-        public ManagedPopupPositionerPopupImplHelper(IWindowBaseImpl parent, MoveResizeDelegate moveResize)
+        public ManagedPopupPositionerPopupImplHelper(ITopLevelImpl parent, MoveResizeDelegate moveResize)
         {
             _parent = parent;
             _moveResize = moveResize;
         }
 
-        public IReadOnlyList<ManagedPopupPositionerScreenInfo> Screens =>
+        public IReadOnlyList<ManagedPopupPositionerScreenInfo> Screens
+        {
+            get
+            {
+                if (_parent.TryGetFeature<IScreenImpl>() is not { } screenImpl)
+                {
+                    return Array.Empty<ManagedPopupPositionerScreenInfo>();
+                }
 
-            _parent.Screen.AllScreens.Select(s => new ManagedPopupPositionerScreenInfo(
-                s.Bounds.ToRect(1), s.WorkingArea.ToRect(1))).ToList();
+                return screenImpl.AllScreens
+                    .Select(s => new ManagedPopupPositionerScreenInfo(s.Bounds.ToRect(1), s.WorkingArea.ToRect(1)))
+                    .ToArray();
+            }
+        }
+
+           
 
         public Rect ParentClientAreaScreenGeometry
         {

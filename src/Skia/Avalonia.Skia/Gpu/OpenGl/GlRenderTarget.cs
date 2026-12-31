@@ -1,9 +1,7 @@
 using System;
-using System.Reactive.Disposables;
 using Avalonia.OpenGL;
 using Avalonia.OpenGL.Surfaces;
 using Avalonia.Platform;
-using Avalonia.Rendering;
 using SkiaSharp;
 using static Avalonia.OpenGL.GlConsts;
 
@@ -13,22 +11,26 @@ namespace Avalonia.Skia
     {
         private readonly GRContext _grContext;
         private IGlPlatformSurfaceRenderTarget _surface;
-
-        public GlRenderTarget(GRContext grContext, IGlPlatformSurface glSurface)
+        private static readonly SKSurfaceProperties _surfaceProperties = new SKSurfaceProperties(SKPixelGeometry.RgbHorizontal);
+        public GlRenderTarget(GRContext grContext, IGlContext glContext, IGlPlatformSurface glSurface)
         {
             _grContext = grContext;
-            _surface = glSurface.CreateGlRenderTarget();
+            using (glContext.EnsureCurrent())
+                _surface = glSurface.CreateGlRenderTarget(glContext);
         }
 
         public void Dispose() => _surface.Dispose();
 
-        public bool IsCorrupted => (_surface as IGlPlatformSurfaceRenderTargetWithCorruptionInfo)?.IsCorrupted == true;
+        public PlatformRenderTargetState State => _surface.State;
+        public RenderTargetProperties Properties => _surface.Properties;
 
-        class GlGpuSession : ISkiaGpuRenderSession
+        class GlGpuSession : ISkiaGpuRenderSessionWithPartialPresentation, IPartialPresentationFeature
         {
             private readonly GRBackendRenderTarget _backendRenderTarget;
             private readonly SKSurface _surface;
             private readonly IGlPlatformSurfaceRenderingSession _glSession;
+            private readonly IPartialPresentationFeature? _partialPresentation;
+            private bool _succeeded;
 
             public GlGpuSession(GRContext grContext,
                 GRBackendRenderTarget backendRenderTarget,
@@ -39,17 +41,37 @@ namespace Avalonia.Skia
                 _backendRenderTarget = backendRenderTarget;
                 _surface = surface;
                 _glSession = glSession;
+                _partialPresentation =
+                    (glSession as IGlPlatformSurfaceRenderingSessionWithPartialPresentation)?.PartialPresentation;
                 
                 SurfaceOrigin = glSession.IsYFlipped ? GRSurfaceOrigin.TopLeft : GRSurfaceOrigin.BottomLeft;
             }
             public void Dispose()
             {
-                _surface.Canvas.Flush();
-                _surface.Dispose();
-                _backendRenderTarget.Dispose();
-                GrContext.Flush();
-                _glSession.Dispose();
+                try
+                {
+                    using (_backendRenderTarget)
+                    using (_surface)
+                        _surface.Canvas.Flush();
+                    GrContext.Flush();
+                    // Flush can fail during disposal, after the caller finished drawing.
+                    if (_succeeded)
+                        _partialPresentation?.Succeeded();
+                }
+                finally
+                {
+                    _glSession.Dispose();
+                }
             }
+
+            public IPartialPresentationFeature? PartialPresentation => _partialPresentation != null ? this : null;
+
+            public IPartialPresentationBuffer? Buffer => _partialPresentation?.Buffer;
+
+            public void SetDirtyRects(ReadOnlySpan<PixelRect> frameDirtyRects, ReadOnlySpan<PixelRect> bufferDirtyRects) =>
+                _partialPresentation!.SetDirtyRects(frameDirtyRects, bufferDirtyRects);
+
+            public void Succeeded() => _succeeded = true;
             
             public GRSurfaceOrigin SurfaceOrigin { get; }
 
@@ -57,10 +79,11 @@ namespace Avalonia.Skia
             public SKSurface SkSurface => _surface;
             public double ScaleFactor => _glSession.Scaling;
         }
-
-        public ISkiaGpuRenderSession BeginRenderingSession()
+        
+        public ISkiaGpuRenderSession BeginRenderingSession(IRenderTarget.RenderTargetSceneInfo sceneInfo)
         {
-            var glSession = _surface.BeginDraw();
+            var glSession = _surface.BeginDraw(sceneInfo);
+            
             bool success = false;
             try
             {
@@ -69,10 +92,10 @@ namespace Avalonia.Skia
                 gl.GetIntegerv(GL_FRAMEBUFFER_BINDING, out var fb);
 
                 var size = glSession.Size;
+                var colorType = SKColorType.Rgba8888;
                 var scaling = glSession.Scaling;
                 if (size.Width <= 0 || size.Height <= 0 || scaling < 0)
                 {
-                    glSession.Dispose();
                     throw new InvalidOperationException(
                         $"Can't create drawing context for surface with {size} size and {scaling} scaling");
                 }
@@ -81,12 +104,21 @@ namespace Avalonia.Skia
                 {
                     _grContext.ResetContext();
 
-                    var renderTarget =
-                        new GRBackendRenderTarget(size.Width, size.Height, disp.SampleCount, disp.StencilSize,
-                            new GRGlFramebufferInfo((uint)fb, SKColorType.Rgba8888.ToGlSizedFormat()));
+                    var samples = disp.SampleCount;
+                    var maxSamples = _grContext.GetMaxSurfaceSampleCount(colorType);
+                    if (samples > maxSamples)
+                        samples = maxSamples;
+
+                    var glInfo = new GRGlFramebufferInfo((uint)fb, colorType.ToGlSizedFormat());
+                    var renderTarget = new GRBackendRenderTarget(size.Width, size.Height, samples, disp.StencilSize, glInfo);
                     var surface = SKSurface.Create(_grContext, renderTarget,
                         glSession.IsYFlipped ? GRSurfaceOrigin.TopLeft : GRSurfaceOrigin.BottomLeft,
-                        SKColorType.Rgba8888);
+                        colorType, _surfaceProperties);
+                    if (surface == null)
+                    {
+                        renderTarget.Dispose();
+                        throw new InvalidOperationException("Unable to wrap the OpenGL framebuffer.");
+                    }
 
                     success = true;
 

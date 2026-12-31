@@ -1,19 +1,17 @@
 using System;
+using System.Runtime.CompilerServices;
 
 namespace Avalonia.Utilities
 {
     /// <summary>
     /// Provides math utilities not provided in System.Math.
     /// </summary>
-#if !BUILDTASK
-    public
-#endif
-    static class MathUtilities
+    internal static class MathUtilities
     {
         // smallest such that 1.0+DoubleEpsilon != 1.0
-        internal static readonly double DoubleEpsilon = 2.2204460492503131e-016;
+        internal const double DoubleEpsilon = 2.2204460492503131e-016;
 
-        private const float FloatEpsilon = 1.192092896e-07F;
+        internal const float FloatEpsilon = 1.192092896e-07F;
 
         /// <summary>
         /// AreClose - Returns whether or not two doubles are "close".  That is, whether or 
@@ -203,6 +201,7 @@ namespace Avalonia.Utilities
         /// <param name="min">The minimum value.</param>
         /// <param name="max">The maximum value.</param>
         /// <returns>The clamped value.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static double Clamp(double val, double min, double max)
         {
             if (min > max)
@@ -250,6 +249,20 @@ namespace Avalonia.Utilities
             {
                 return val;
             }
+        }
+        
+        /// <summary>
+        /// Clamps a value between a minimum and maximum value.
+        /// </summary>
+        /// <param name="value">The value.</param>
+        /// <param name="min">The minimum value.</param>
+        /// <param name="max">The maximum value.</param>
+        /// <returns>The clamped value.</returns>
+        public static float Clamp(float value, float min, float max)
+        {
+            var amax = Math.Max(min, max);
+            var amin = Math.Min(min, max);
+            return Math.Min(Math.Max(value, amin), amax);
         }
 
         /// <summary>
@@ -309,6 +322,151 @@ namespace Avalonia.Utilities
         {
             return angle * 2 * Math.PI;
         }
+
+        /// <summary>
+        /// Calculates the point of an angle on an ellipse.
+        /// </summary>
+        /// <param name="centre">The centre point of the ellipse.</param>
+        /// <param name="radiusX">The x radius of the ellipse.</param>
+        /// <param name="radiusY">The y radius of the ellipse.</param>
+        /// <param name="angle">The angle in radians.</param>
+        /// <returns>A point on the ellipse.</returns>
+        public static Point GetEllipsePoint(Point centre, double radiusX, double radiusY, double angle)
+        {
+            return new Point(radiusX * Math.Cos(angle) + centre.X, radiusY * Math.Sin(angle) + centre.Y);
+        }
+
+        /// <summary>
+        /// Gets the minimum and maximum from the specified numbers.
+        /// </summary>
+        /// <param name="a">The first number.</param>
+        /// <param name="b">The second number.</param>
+        /// <returns>A tuple containing the minimum and maximum of the two specified numbers.</returns>
+        public static (double min, double max) GetMinMax(double a, double b)
+        {
+            return a < b ? (a, b) : (b, a);
+        }
+
+        /// <summary>
+        /// Gets the minimum and maximum from the specified number and the difference with that number.
+        /// </summary>
+        /// <param name="initialValue">The initial value to use.</param>
+        /// <param name="delta">The difference for <paramref name="initialValue"/>.</param>
+        /// <returns>A tuple containing the minimum and maximum of the specified number and the difference with that number.</returns>
+        public static (double min, double max) GetMinMaxFromDelta(double initialValue, double delta)
+        {
+            return GetMinMax(initialValue, initialValue + delta);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool IsNegativeOrNonFinite(double d)
+        {
+#if NET6_0_OR_GREATER
+            ulong bits = BitConverter.DoubleToUInt64Bits(d);
+            return bits >= 0x7FF0_0000_0000_0000;
+#else
+            return d < 0 || !IsFinite(d);
+#endif
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool IsFinite(double d)
+        {
+#if NET6_0_OR_GREATER
+            return double.IsFinite(d);
+#else
+            long bits = BitConverter.DoubleToInt64Bits(d);
+            return (bits & 0x7FFF_FFFF_FFFF_FFFF) < 0x7FF0_0000_0000_0000;
+#endif
+        }
+        
+#if !BUILDTASK
+        internal static int WhichPolygonSideIntersects(
+            uint cPoly,
+            ReadOnlySpan<Vector> pPtPoly,
+            Vector ptCurrent,
+            Vector vecEdge)
+        {
+            uint nPositive = 0;
+            uint nNegative = 0;
+            uint nZero = 0;
+
+            var vecEdgeNormal = new Point(-vecEdge.Y, vecEdge.X);
+
+            for (var i = 0; i < cPoly; i++)
+            {
+                var vecCurrent = ptCurrent - pPtPoly[i];
+                var rDot = Vector.Dot(vecCurrent, vecEdgeNormal);
+
+                if (rDot > 0.0f)
+                {
+                    nPositive++;
+                }
+                else if (rDot < 0.0f)
+                {
+                    nNegative++;
+                }
+                else
+                {
+                    nZero++;
+                }
+
+                if ((nPositive > 0 && nNegative > 0) || (nZero > 0))
+                {
+                    return 0;
+                }
+            }
+
+            return nPositive > 0 ? 1 : -1;
+        }
+
+        internal static bool DoPolygonsIntersect(
+            uint cPolyA,
+            ReadOnlySpan<Vector> pPtPolyA,
+            uint cPolyB,
+            ReadOnlySpan<Vector> pPtPolyB)
+        {
+            for (var i = 0; i < cPolyA; i++)
+            {
+                var vecEdge = pPtPolyA[(int)((i + 1) % cPolyA)] - pPtPolyA[i];
+                if (WhichPolygonSideIntersects(cPolyB, pPtPolyB, pPtPolyA[i], vecEdge) < 0)
+                {
+                    return false;
+                }
+            }
+
+            for (var i = 0; i < cPolyB; i++)
+            {
+                var vecEdge = pPtPolyB[(int)((i + 1) % cPolyB)] - pPtPolyB[i];
+                if (WhichPolygonSideIntersects(cPolyA, pPtPolyA, pPtPolyB[i], vecEdge) < 0)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        
+        internal static bool IsEntirelyContained(
+            uint cPolyA,
+            ReadOnlySpan<Vector> pPtPolyA,
+            uint cPolyB,
+            ReadOnlySpan<Vector> pPtPolyB)
+        {
+            for (var i = 0; i < cPolyB; i++)
+            {
+                var vecEdge = pPtPolyB[(i + 1) % (int)cPolyB] - pPtPolyB[i];
+                if (WhichPolygonSideIntersects(cPolyA, pPtPolyA, pPtPolyB[i], vecEdge) <= 0)
+                {
+                    // The whole of the polygon is entirely on the outside of the edge,
+                    // so we can never intersect
+                    return false;
+                }
+            }
+
+            return true;
+        }
+#endif
 
         private static void ThrowCannotBeGreaterThanException<T>(T min, T max)
         {

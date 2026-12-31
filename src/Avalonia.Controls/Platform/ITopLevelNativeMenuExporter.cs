@@ -1,18 +1,26 @@
 using System;
-using System.Collections.Generic;
+using Avalonia.Metadata;
 using Avalonia.Platform;
 
 namespace Avalonia.Controls.Platform
 {
-    public interface ITopLevelNativeMenuExporter
+    [Unstable]
+    public interface INativeMenuExporter
+    {
+        void SetNativeMenu(NativeMenu? menu);
+    }
+
+    [Unstable]
+    public interface ITopLevelNativeMenuExporter : INativeMenuExporter
     {
         bool IsNativeMenuExported { get; }
+
         event EventHandler OnIsNativeMenuExportedChanged;
-        void SetNativeMenu(NativeMenu menu);
     }
-    
-    public interface ITopLevelImplWithNativeMenuExporter : ITopLevelImpl
+
+    [Unstable]
+    public interface INativeMenuExporterProvider
     {
-        ITopLevelNativeMenuExporter NativeMenuExporter { get; }
+        INativeMenuExporter? NativeMenuExporter { get; }
     }
 }

@@ -1,15 +1,10 @@
 ﻿using System;
-using System.Runtime.Serialization;
 
 namespace Avalonia.Markup.Xaml
 {
     public class XamlLoadException: Exception
     {
         public XamlLoadException()
-        {
-        }
-
-        protected XamlLoadException(SerializationInfo info, StreamingContext context): base(info, context)
         {
         }
 

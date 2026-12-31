@@ -14,9 +14,17 @@ extern AvnDragDropEffects ConvertDragDropEffects(NSDragOperation nsop)
 
 extern NSString* GetAvnCustomDataType()
 {
-    char buffer[256];
-    sprintf(buffer, "net.avaloniaui.inproc.uti.n%in", getpid());
-    return [NSString stringWithUTF8String:buffer];
+    static NSString* result = nil;
+    
+    if (result == nil)
+    {
+        const size_t bufferSize = 256;
+        char buffer[bufferSize];
+        snprintf(buffer, bufferSize, "net.avaloniaui.inproc.uti.n%in", getpid());
+        result = [NSString stringWithUTF8String:buffer];
+    }
+    
+    return result;
 }
 
 @interface AvnDndSource : NSObject<NSDraggingSource>
@@ -32,11 +40,11 @@ extern NSString* GetAvnCustomDataType()
 
 - (NSDragOperation)draggingSession:(nonnull NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context
 {
-    return NSDragOperationCopy;
+    return _operation;
 }
 
 - (AvnDndSource*) initWithOperation: (NSDragOperation)operation
-                        andCallback: (IAvnDndResultCallback*) cb
+                        andCallback: (const ComPtr<IAvnDndResultCallback>&) cb
                     andSourceHandle: (void*) handle
 {
     self = [super init];
@@ -70,7 +78,7 @@ extern NSString* GetAvnCustomDataType()
 
 @end
 
-extern NSObject<NSDraggingSource>* CreateDraggingSource(NSDragOperation op, IAvnDndResultCallback* cb, void* handle)
+extern NSObject<NSDraggingSource>* CreateDraggingSource(NSDragOperation op, const ComPtr<IAvnDndResultCallback>& cb, void* handle)
 {
     return [[AvnDndSource alloc] initWithOperation:op andCallback:cb andSourceHandle:handle];
 };

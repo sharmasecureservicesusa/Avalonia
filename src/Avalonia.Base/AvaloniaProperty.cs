@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using Avalonia.Data;
 using Avalonia.Data.Core;
+using Avalonia.PropertyStore;
 using Avalonia.Utilities;
 
 namespace Avalonia
@@ -17,11 +20,20 @@ namespace Avalonia
         public static readonly object UnsetValue = new UnsetValueType();
 
         private static int s_nextId;
-        private readonly AvaloniaPropertyMetadata _defaultMetadata;
-        private readonly Dictionary<Type, AvaloniaPropertyMetadata> _metadata;
-        private readonly Dictionary<Type, AvaloniaPropertyMetadata> _metadataCache = new Dictionary<Type, AvaloniaPropertyMetadata>();
 
-        private bool _hasMetadataOverrides;
+        /// <summary>
+        /// Provides a metadata object for types which have no metadata of their own.
+        /// </summary>
+        private readonly AvaloniaPropertyMetadata _defaultMetadata;
+
+        /// <summary>
+        /// Provides a fast path when the property has no metadata overrides.
+        /// </summary>
+        private Type? _singleHostType;
+        private AvaloniaPropertyMetadata? _singleMetadata;
+
+        private readonly Dictionary<Type, AvaloniaPropertyMetadata> _metadata = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<Type, AvaloniaPropertyMetadata> _metadataCache = new(ReferenceEqualityComparer.Instance);
 
         /// <summary>
         /// Initializes a new instance of the <see cref="AvaloniaProperty"/> class.
@@ -29,26 +41,26 @@ namespace Avalonia
         /// <param name="name">The name of the property.</param>
         /// <param name="valueType">The type of the property's value.</param>
         /// <param name="ownerType">The type of the class that registers the property.</param>
+        /// <param name="hostType">The class that the property being is registered on.</param>
         /// <param name="metadata">The property metadata.</param>
         /// <param name="notifying">A <see cref="Notifying"/> callback.</param>
-        protected AvaloniaProperty(
+        private protected AvaloniaProperty(
             string name,
             Type valueType,
             Type ownerType,
+            Type hostType,
             AvaloniaPropertyMetadata metadata,
-            Action<IAvaloniaObject, bool> notifying = null)
+            Action<AvaloniaObject, bool>? notifying = null)
         {
-            Contract.Requires<ArgumentNullException>(name != null);
-            Contract.Requires<ArgumentNullException>(valueType != null);
-            Contract.Requires<ArgumentNullException>(ownerType != null);
-            Contract.Requires<ArgumentNullException>(metadata != null);
+            ThrowHelper.ThrowIfNull(name, nameof(name));
+            ThrowHelper.ThrowIfNull(valueType, nameof(valueType));
+            ThrowHelper.ThrowIfNull(ownerType, nameof(ownerType));
+            ThrowHelper.ThrowIfNull(metadata, nameof(metadata));
 
-            if (name.Contains("."))
+            if (name.Contains('.'))
             {
                 throw new ArgumentException("'name' may not contain periods.");
             }
-
-            _metadata = new Dictionary<Type, AvaloniaPropertyMetadata>();
 
             Name = name;
             PropertyType = valueType;
@@ -56,8 +68,11 @@ namespace Avalonia
             Notifying = notifying;
             Id = s_nextId++;
 
-            _metadata.Add(ownerType, metadata);
-            _defaultMetadata = metadata;
+            metadata.Freeze();
+            _metadata.Add(hostType, metadata);
+            _defaultMetadata = metadata.GenerateTypeSafeMetadata();
+            _singleHostType = hostType;
+            _singleMetadata = metadata;
         }
 
         /// <summary>
@@ -66,25 +81,17 @@ namespace Avalonia
         /// <param name="source">The direct property to copy.</param>
         /// <param name="ownerType">The new owner type.</param>
         /// <param name="metadata">Optional overridden metadata.</param>
-        protected AvaloniaProperty(
+        private protected AvaloniaProperty(
             AvaloniaProperty source,
             Type ownerType,
-            AvaloniaPropertyMetadata metadata)
+            AvaloniaPropertyMetadata? metadata)
         {
-            Contract.Requires<ArgumentNullException>(source != null);
-            Contract.Requires<ArgumentNullException>(ownerType != null);
-
-            _metadata = new Dictionary<Type, AvaloniaPropertyMetadata>();
-
-            Name = source.Name;
+            Name = source?.Name ?? throw new ArgumentNullException(nameof(source));
             PropertyType = source.PropertyType;
-            OwnerType = ownerType;
+            OwnerType = ownerType ?? throw new ArgumentNullException(nameof(ownerType));
             Notifying = source.Notifying;
             Id = source.Id;
             _defaultMetadata = source._defaultMetadata;
-
-            // Properties that have different owner can't use fast path for metadata.
-            _hasMetadataOverrides = true;
 
             if (metadata != null)
             {
@@ -110,22 +117,22 @@ namespace Avalonia
         /// <summary>
         /// Gets a value indicating whether the property inherits its value.
         /// </summary>
-        public virtual bool Inherits => false;
+        public bool Inherits { get; private protected set; }
 
         /// <summary>
         /// Gets a value indicating whether this is an attached property.
         /// </summary>
-        public virtual bool IsAttached => false;
+        public bool IsAttached { get; private protected set; }
 
         /// <summary>
         /// Gets a value indicating whether this is a direct property.
         /// </summary>
-        public virtual bool IsDirect => false;
+        public bool IsDirect { get; private protected set; }
 
         /// <summary>
         /// Gets a value indicating whether this is a readonly property.
         /// </summary>
-        public virtual bool IsReadOnly => false;
+        public bool IsReadOnly { get; private protected set; }
 
         /// <summary>
         /// Gets an observable that is fired when this property changes on any
@@ -143,13 +150,13 @@ namespace Avalonia
         /// </summary>
         /// <remarks>
         /// When a property changes, change notifications are sent to all property subscribers;
-        /// for example via the <see cref="AvaloniaProperty.Changed"/> observable and and the
+        /// for example via the <see cref="AvaloniaProperty.Changed"/> observable and the
         /// <see cref="AvaloniaObject.PropertyChanged"/> event. If this callback is set for a property,
         /// then it will be called before and after these notifications take place. The bool argument
         /// will be true before the property change notifications are sent and false afterwards. This
         /// callback is intended to support Control.IsDataContextChanging.
         /// </remarks>
-        public Action<IAvaloniaObject, bool> Notifying { get; }
+        internal Action<AvaloniaObject, bool>? Notifying { get; }
 
         /// <summary>
         /// Gets the integer ID that represents this property.
@@ -181,7 +188,7 @@ namespace Avalonia
         {
             return new IndexerDescriptor
             {
-                Priority = BindingPriority.TemplatedParent,
+                Priority = BindingPriority.Template,
                 Property = property,
             };
         }
@@ -192,13 +199,13 @@ namespace Avalonia
         /// <param name="a">The first property.</param>
         /// <param name="b">The second property.</param>
         /// <returns>True if the properties are equal, otherwise false.</returns>
-        public static bool operator ==(AvaloniaProperty a, AvaloniaProperty b)
+        public static bool operator ==(AvaloniaProperty? a, AvaloniaProperty? b)
         {
             if (object.ReferenceEquals(a, b))
             {
                 return true;
             }
-            else if (((object)a == null) || ((object)b == null))
+            else if (a is null || b is null)
             {
                 return false;
             }
@@ -214,9 +221,62 @@ namespace Avalonia
         /// <param name="a">The first property.</param>
         /// <param name="b">The second property.</param>
         /// <returns>True if the properties are equal, otherwise false.</returns>
-        public static bool operator !=(AvaloniaProperty a, AvaloniaProperty b)
+        public static bool operator !=(AvaloniaProperty? a, AvaloniaProperty? b)
         {
             return !(a == b);
+        }
+
+        public void Unregister(Type type)
+        {
+            _metadata.Remove(type);
+            _metadataCache.Remove(type);
+        }
+        /// <summary>
+        /// Registers a <see cref="AvaloniaProperty"/>.
+        /// </summary>
+        /// <typeparam name="TOwner">The type of the class that is registering the property.</typeparam>
+        /// <typeparam name="TValue">The type of the property's value.</typeparam>
+        /// <param name="name">The name of the property.</param>
+        /// <param name="defaultValue">The default value of the property.</param>
+        /// <remarks>
+        /// <b>⚠️ Be cautious:</b> if <c>defaultValue</c> is a reference type (like a list), this same instance
+        /// will be shared across all controls using this property.<br/>
+        /// Use value types (like <c>int</c>, <c>bool</c>) or immutable objects only.<br/>
+        /// For collections or mutable types, use a factory pattern instead.
+        /// </remarks>
+        /// <param name="inherits">Whether the property inherits its value.</param>
+        /// <param name="defaultBindingMode">The default binding mode for the property.</param>
+        /// <param name="validate">A value validation callback.</param>
+        /// <param name="coerce">A value coercion callback.</param>
+        /// <param name="enableDataValidation">Whether the property is interested in data validation.</param>
+        /// <returns>A <see cref="StyledProperty{TValue}"/></returns>
+        public static StyledProperty<TValue> Register<TOwner, TValue>(
+            string name,
+            TValue defaultValue = default!,
+            bool inherits = false,
+            BindingMode defaultBindingMode = BindingMode.OneWay,
+            Func<TValue, bool>? validate = null,
+            Func<AvaloniaObject, TValue, TValue>? coerce = null,
+            bool enableDataValidation = false)
+                where TOwner : AvaloniaObject
+        {
+            _ = name ?? throw new ArgumentNullException(nameof(name));
+
+            var metadata = new StyledPropertyMetadata<TValue>(
+                defaultValue,
+                defaultBindingMode: defaultBindingMode,
+                coerce: coerce,
+                enableDataValidation: enableDataValidation);
+
+            var result = new StyledProperty<TValue>(
+                name,
+                typeof(TOwner),
+                typeof(TOwner),
+                metadata,
+                inherits,
+                validate);
+            AvaloniaPropertyRegistry.Instance.Register(typeof(TOwner), result);
+            return result;
         }
 
         /// <summary>
@@ -226,35 +286,44 @@ namespace Avalonia
         /// <typeparam name="TValue">The type of the property's value.</typeparam>
         /// <param name="name">The name of the property.</param>
         /// <param name="defaultValue">The default value of the property.</param>
+        /// <remarks>
+        /// <b>⚠️ Be cautious:</b> if <c>defaultValue</c> is a reference type (like a list), this same instance
+        /// will be shared across all controls using this property.<br/>
+        /// Use value types (like <c>int</c>, <c>bool</c>) or immutable objects only.<br/>
+        /// For collections or mutable types, use a factory pattern instead.
+        /// </remarks>
         /// <param name="inherits">Whether the property inherits its value.</param>
         /// <param name="defaultBindingMode">The default binding mode for the property.</param>
-         /// <param name="validate">A value validation callback.</param>
+        /// <param name="validate">A value validation callback.</param>
         /// <param name="coerce">A value coercion callback.</param>
+        /// <param name="enableDataValidation">if is set to true enable data validation.</param>
         /// <param name="notifying">
         /// A method that gets called before and after the property starts being notified on an
         /// object; the bool argument will be true before and false afterwards. This callback is
         /// intended to support IsDataContextChanging.
         /// </param>
-        /// <returns>A <see cref="StyledProperty{TValue}"/></returns>
-        public static StyledProperty<TValue> Register<TOwner, TValue>(
+        internal static StyledProperty<TValue> Register<TOwner, TValue>(
             string name,
-            TValue defaultValue = default(TValue),
-            bool inherits = false,
-            BindingMode defaultBindingMode = BindingMode.OneWay,
-            Func<TValue, bool> validate = null,
-            Func<IAvaloniaObject, TValue, TValue> coerce = null,
-            Action<IAvaloniaObject, bool> notifying = null)
-                where TOwner : IAvaloniaObject
+            TValue defaultValue,
+            bool inherits,
+            BindingMode defaultBindingMode,
+            Func<TValue, bool>? validate,
+            Func<AvaloniaObject, TValue, TValue>? coerce,
+            bool enableDataValidation,
+            Action<AvaloniaObject, bool>? notifying)
+                where TOwner : AvaloniaObject
         {
-            Contract.Requires<ArgumentNullException>(name != null);
+            _ = name ?? throw new ArgumentNullException(nameof(name));
 
             var metadata = new StyledPropertyMetadata<TValue>(
                 defaultValue,
                 defaultBindingMode: defaultBindingMode,
-                coerce: coerce);
+                coerce: coerce,
+                enableDataValidation: enableDataValidation);
 
             var result = new StyledProperty<TValue>(
                 name,
+                typeof(TOwner),
                 typeof(TOwner),
                 metadata,
                 inherits,
@@ -272,6 +341,12 @@ namespace Avalonia
         /// <typeparam name="TValue">The type of the property's value.</typeparam>
         /// <param name="name">The name of the property.</param>
         /// <param name="defaultValue">The default value of the property.</param>
+        /// <remarks>
+        /// <b>⚠️ Be cautious:</b> if <c>defaultValue</c> is a reference type (like a list), this same instance
+        /// will be shared across all controls using this property.<br/>
+        /// Use value types (like <c>int</c>, <c>bool</c>) or immutable objects only.<br/>
+        /// For collections or mutable types, use a factory pattern instead.
+        /// </remarks>
         /// <param name="inherits">Whether the property inherits its value.</param>
         /// <param name="defaultBindingMode">The default binding mode for the property.</param>
         /// <param name="validate">A value validation callback.</param>
@@ -279,21 +354,21 @@ namespace Avalonia
         /// <returns>A <see cref="AvaloniaProperty{TValue}"/></returns>
         public static AttachedProperty<TValue> RegisterAttached<TOwner, THost, TValue>(
             string name,
-            TValue defaultValue = default(TValue),
+            TValue defaultValue = default!,
             bool inherits = false,
             BindingMode defaultBindingMode = BindingMode.OneWay,
-            Func<TValue, bool> validate = null,
-            Func<IAvaloniaObject, TValue, TValue> coerce = null)
-                where THost : IAvaloniaObject
+            Func<TValue, bool>? validate = null,
+            Func<AvaloniaObject, TValue, TValue>? coerce = null)
+                where THost : AvaloniaObject
         {
-            Contract.Requires<ArgumentNullException>(name != null);
+            _ = name ?? throw new ArgumentNullException(nameof(name));
 
             var metadata = new StyledPropertyMetadata<TValue>(
                 defaultValue,
                 defaultBindingMode: defaultBindingMode,
                 coerce: coerce);
 
-            var result = new AttachedProperty<TValue>(name, typeof(TOwner), metadata, inherits, validate);
+            var result = new AttachedProperty<TValue>(name, typeof(TOwner), typeof(THost), metadata, inherits, validate);
             var registry = AvaloniaPropertyRegistry.Instance;
             registry.Register(typeof(TOwner), result);
             registry.RegisterAttached(typeof(THost), result);
@@ -308,6 +383,12 @@ namespace Avalonia
         /// <param name="name">The name of the property.</param>
         /// <param name="ownerType">The type of the class that is registering the property.</param>
         /// <param name="defaultValue">The default value of the property.</param>
+        /// <remarks>
+        /// <b>⚠️ Be cautious:</b> if <c>defaultValue</c> is a reference type (like a list), this same instance
+        /// will be shared across all controls using this property.<br/>
+        /// Use value types (like <c>int</c>, <c>bool</c>) or immutable objects only.<br/>
+        /// For collections or mutable types, use a factory pattern instead.
+        /// </remarks>
         /// <param name="inherits">Whether the property inherits its value.</param>
         /// <param name="defaultBindingMode">The default binding mode for the property.</param>
         /// <param name="validate">A value validation callback.</param>
@@ -316,21 +397,21 @@ namespace Avalonia
         public static AttachedProperty<TValue> RegisterAttached<THost, TValue>(
             string name,
             Type ownerType,
-            TValue defaultValue = default(TValue),
+            TValue defaultValue = default!,
             bool inherits = false,
             BindingMode defaultBindingMode = BindingMode.OneWay,
-            Func<TValue, bool> validate = null,
-            Func<IAvaloniaObject, TValue, TValue> coerce = null)
-                where THost : IAvaloniaObject
+            Func<TValue, bool>? validate = null,
+            Func<AvaloniaObject, TValue, TValue>? coerce = null)
+                where THost : AvaloniaObject
         {
-            Contract.Requires<ArgumentNullException>(name != null);
+            _ = name ?? throw new ArgumentNullException(nameof(name));
 
             var metadata = new StyledPropertyMetadata<TValue>(
                 defaultValue,
                 defaultBindingMode: defaultBindingMode,
                 coerce: coerce);
 
-            var result = new AttachedProperty<TValue>(name, ownerType, metadata, inherits, validate);
+            var result = new AttachedProperty<TValue>(name, ownerType, typeof(THost), metadata, inherits, validate);
             var registry = AvaloniaPropertyRegistry.Instance;
             registry.Register(ownerType, result);
             registry.RegisterAttached(typeof(THost), result);
@@ -345,7 +426,11 @@ namespace Avalonia
         /// <param name="name">The name of the property.</param>
         /// <param name="getter">Gets the current value of the property.</param>
         /// <param name="setter">Sets the value of the property.</param>
-        /// <param name="unsetValue">The value to use when the property is cleared.</param>
+        /// <param name="unsetValue">
+        /// The value to use when the property is cleared.
+        /// ⚠️ Be careful with reference types: if you pass a mutable object (like a list),
+        /// it will be shared across all instances using this property. Use value types or immutable objects.
+        /// </param>
         /// <param name="defaultBindingMode">The default binding mode for the property.</param>
         /// <param name="enableDataValidation">
         /// Whether the property is interested in data validation.
@@ -354,14 +439,14 @@ namespace Avalonia
         public static DirectProperty<TOwner, TValue> RegisterDirect<TOwner, TValue>(
             string name,
             Func<TOwner, TValue> getter,
-            Action<TOwner, TValue> setter = null,
-            TValue unsetValue = default(TValue),
+            Action<TOwner, TValue>? setter = null,
+            TValue unsetValue = default!,
             BindingMode defaultBindingMode = BindingMode.OneWay,
             bool enableDataValidation = false)
-                where TOwner : IAvaloniaObject
+                where TOwner : AvaloniaObject
         {
-            Contract.Requires<ArgumentNullException>(name != null);
-            Contract.Requires<ArgumentNullException>(getter != null);
+            _ = name ?? throw new ArgumentNullException(nameof(name));
+            _ = getter ?? throw new ArgumentNullException(nameof(getter));
 
             var metadata = new DirectPropertyMetadata<TValue>(
                 unsetValue: unsetValue,
@@ -394,16 +479,16 @@ namespace Avalonia
         }
 
         /// <inheritdoc/>
-        public override bool Equals(object obj)
+        public override bool Equals(object? obj)
         {
             var p = obj as AvaloniaProperty;
-            return p != null && Equals(p);
+            return p is not null && Equals(p);
         }
 
         /// <inheritdoc/>
-        public bool Equals(AvaloniaProperty other)
+        public bool Equals(AvaloniaProperty? other)
         {
-            return other != null && Id == other.Id;
+            return Id == other?.Id;
         }
 
         /// <inheritdoc/>
@@ -413,33 +498,41 @@ namespace Avalonia
         }
 
         /// <summary>
-        /// Gets the property metadata for the specified type.
+        /// Gets the <see cref="AvaloniaPropertyMetadata"/> which applies to this property when it is used with the specified type.
         /// </summary>
-        /// <typeparam name="T">The type.</typeparam>
-        /// <returns>
-        /// The property metadata.
-        /// </returns>
-        public AvaloniaPropertyMetadata GetMetadata<T>() where T : IAvaloniaObject
-        {
-            return GetMetadata(typeof(T));
-        }
+        /// <typeparam name="T">The type for which to retrieve metadata.</typeparam>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public AvaloniaPropertyMetadata GetMetadata<T>() where T : AvaloniaObject => GetMetadata(typeof(T));
 
-        /// <summary>
-        /// Gets the property metadata for the specified type.
-        /// </summary>
-        /// <param name="type">The type.</param>
-        /// <returns>
-        /// The property metadata.
-        /// </returns>
-        ///
+        /// <inheritdoc cref="GetMetadata{T}"/>
+        /// <param name="type">The type for which to retrieve metadata.</param>
+        /// <remarks>
+        /// For performance, prefer the <see cref="GetMetadata(Avalonia.AvaloniaObject)"/> overload when possible.
+        /// </remarks>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public AvaloniaPropertyMetadata GetMetadata(Type type)
         {
-            if (!_hasMetadataOverrides)
+            if (_singleMetadata == _defaultMetadata)
             {
                 return _defaultMetadata;
             }
 
-            return GetMetadataWithOverrides(type);
+            return GetMetadataFromCache(type);
+        }
+
+        /// <summary>
+        /// Gets the <see cref="AvaloniaPropertyMetadata"/> which applies to this property when it is used with the specified object.
+        /// </summary>
+        /// <param name="owner">The object for which to retrieve metadata.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public AvaloniaPropertyMetadata GetMetadata(AvaloniaObject owner)
+        {
+            if (_singleMetadata == _defaultMetadata)
+            {
+                return _defaultMetadata;
+            }
+
+            return GetMetadataFromCache(owner);
         }
 
         /// <summary>
@@ -447,9 +540,10 @@ namespace Avalonia
         /// </summary>
         /// <param name="value">The value.</param>
         /// <returns>True if the value is valid, otherwise false.</returns>
-        public bool IsValidValue(object value)
+        [RequiresUnreferencedCode(TrimmingMessages.ImplicitTypeConversionRequiresUnreferencedCodeMessage)]
+        public bool IsValidValue(object? value)
         {
-            return TypeUtilities.TryConvertImplicit(PropertyType, value, out value);
+            return TypeUtilities.TryConvertImplicit(PropertyType, value, out _);
         }
 
         /// <summary>
@@ -462,32 +556,34 @@ namespace Avalonia
         }
 
         /// <summary>
-        /// Uses the visitor pattern to resolve an untyped property to a typed property.
+        /// Creates an effective value for the property.
         /// </summary>
-        /// <typeparam name="TData">The type of user data passed.</typeparam>
-        /// <param name="visitor">The visitor which will accept the typed property.</param>
-        /// <param name="data">The user data to pass.</param>
-        public abstract void Accept<TData>(IAvaloniaPropertyVisitor<TData> visitor, ref TData data)
-            where TData : struct;
+        /// <param name="o">The effective value owner.</param>
+        internal abstract EffectiveValue CreateEffectiveValue(AvaloniaObject o);
 
         /// <summary>
         /// Routes an untyped ClearValue call to a typed call.
         /// </summary>
         /// <param name="o">The object instance.</param>
-        internal abstract void RouteClearValue(IAvaloniaObject o);
+        internal abstract void RouteClearValue(AvaloniaObject o);
+
+        /// <summary>
+        /// Routes an untyped CoerceValue call on a property with its default value to a typed call.
+        /// </summary>
+        /// <param name="o">The object instance.</param>
+        internal abstract void RouteCoerceDefaultValue(AvaloniaObject o);
 
         /// <summary>
         /// Routes an untyped GetValue call to a typed call.
         /// </summary>
         /// <param name="o">The object instance.</param>
-        internal abstract object RouteGetValue(IAvaloniaObject o);
+        internal abstract object? RouteGetValue(AvaloniaObject o);
 
         /// <summary>
         /// Routes an untyped GetBaseValue call to a typed call.
         /// </summary>
         /// <param name="o">The object instance.</param>
-        /// <param name="maxPriority">The maximum priority for the value.</param>
-        internal abstract object RouteGetBaseValue(IAvaloniaObject o, BindingPriority maxPriority);
+        internal abstract object? RouteGetBaseValue(AvaloniaObject o);
 
         /// <summary>
         /// Routes an untyped SetValue call to a typed call.
@@ -498,10 +594,25 @@ namespace Avalonia
         /// <returns>
         /// An <see cref="IDisposable"/> if setting the property can be undone, otherwise null.
         /// </returns>
-        internal abstract IDisposable RouteSetValue(
-            IAvaloniaObject o,
-            object value,
+        internal abstract IDisposable? RouteSetValue(
+            AvaloniaObject o,
+            object? value,
             BindingPriority priority);
+
+        /// <summary>
+        /// Routes an untyped SetCurrentValue call to a typed call.
+        /// </summary>
+        /// <param name="o">The object instance.</param>
+        /// <param name="value">The value.</param>
+        internal abstract void RouteSetCurrentValue(AvaloniaObject o, object? value);
+
+        /// <summary>
+        /// Routes an untyped SetDirectValueUnchecked call to a typed call.
+        /// </summary>
+        /// <param name="o">The object instance.</param>
+        /// <param name="entry">The value entry containing the value.</param>
+        internal virtual void RouteSetDirectValueUnchecked(AvaloniaObject o, IValueEntry entry) =>
+            throw new NotSupportedException();
 
         /// <summary>
         /// Routes an untyped Bind call to a typed call.
@@ -510,21 +621,19 @@ namespace Avalonia
         /// <param name="source">The binding source.</param>
         /// <param name="priority">The priority.</param>
         internal abstract IDisposable RouteBind(
-            IAvaloniaObject o,
-            IObservable<BindingValue<object>> source,
+            AvaloniaObject o,
+            IObservable<object?> source,
             BindingPriority priority);
-
-        internal abstract void RouteInheritanceParentChanged(AvaloniaObject o, IAvaloniaObject oldParent);
 
         /// <summary>
         /// Overrides the metadata for the property on the specified type.
         /// </summary>
         /// <param name="type">The type.</param>
         /// <param name="metadata">The metadata.</param>
-        protected void OverrideMetadata(Type type, AvaloniaPropertyMetadata metadata)
+        private protected void OverrideMetadata(Type type, AvaloniaPropertyMetadata metadata)
         {
-            Contract.Requires<ArgumentNullException>(type != null);
-            Contract.Requires<ArgumentNullException>(metadata != null);
+            _ = type ?? throw new ArgumentNullException(nameof(type));
+            _ = metadata ?? throw new ArgumentNullException(nameof(metadata));
 
             if (_metadata.ContainsKey(type))
             {
@@ -534,49 +643,76 @@ namespace Avalonia
 
             var baseMetadata = GetMetadata(type);
             metadata.Merge(baseMetadata, this);
+            metadata.Freeze();
             _metadata.Add(type, metadata);
             _metadataCache.Clear();
 
-            _hasMetadataOverrides = true;
+            _singleMetadata = null;
+            _singleHostType = null;
         }
 
-        protected abstract IObservable<AvaloniaPropertyChangedEventArgs> GetChanged();
+        private protected abstract IObservable<AvaloniaPropertyChangedEventArgs> GetChanged();
 
-        private AvaloniaPropertyMetadata GetMetadataWithOverrides(Type type)
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private AvaloniaPropertyMetadata GetMetadataFromCache(AvaloniaObject obj)
         {
-            if (type is null)
+            // Don't cache if we have _singleMetadata: IsInstanceOfType is faster than a dictionary lookup.
+            if (_singleMetadata is not null)
             {
-                throw new ArgumentNullException(nameof(type));
+                return _singleHostType!.IsInstanceOfType(obj) ? _singleMetadata : _defaultMetadata;
             }
 
-            if (_metadataCache.TryGetValue(type, out AvaloniaPropertyMetadata result))
+            var type = obj.GetType();
+            if (!_metadataCache.TryGetValue(type, out var result))
             {
-                return result;
+                _metadataCache[type] = result = GetMetadataUncached(type);
             }
 
-            Type currentType = type;
+            return result;
+        }
 
-            while (currentType != null)
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private AvaloniaPropertyMetadata GetMetadataFromCache(Type type)
+        {
+            if (!_metadataCache.TryGetValue(type, out var result))
             {
-                if (_metadata.TryGetValue(currentType, out result))
+                _metadataCache[type] = result = GetMetadataUncached(type);
+            }
+
+            return result;
+        }
+
+        private AvaloniaPropertyMetadata GetMetadataUncached(Type type)
+        {
+            if (_singleMetadata == _defaultMetadata)
+            {
+                return _defaultMetadata;
+            }
+
+            if (_singleMetadata is not null)
+            {
+                return _singleHostType!.IsAssignableFrom(type) ? _singleMetadata : _defaultMetadata;
+            }
+
+            var currentType = type;
+
+            while (currentType is not null)
+            {
+                if (_metadata.TryGetValue(currentType, out var result))
                 {
-                    _metadataCache[type] = result;
-
                     return result;
                 }
 
                 currentType = currentType.BaseType;
             }
 
-            _metadataCache[type] = _defaultMetadata;
-
             return _defaultMetadata;
         }
 
         bool IPropertyInfo.CanGet => true;
-        bool IPropertyInfo.CanSet => true;
-        object IPropertyInfo.Get(object target) => ((AvaloniaObject)target).GetValue(this);
-        void IPropertyInfo.Set(object target, object value) => ((AvaloniaObject)target).SetValue(this, value);
+        bool IPropertyInfo.CanSet => !IsReadOnly;
+        object? IPropertyInfo.Get(object target) => ((AvaloniaObject)target).GetValue(this);
+        void IPropertyInfo.Set(object target, object? value) => ((AvaloniaObject)target).SetValue(this, value);
     }
 
     /// <summary>

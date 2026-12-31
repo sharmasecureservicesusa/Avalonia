@@ -1,23 +1,22 @@
-﻿using Avalonia.Controls.Utils;
+﻿using System;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Platform;
-using System;
-using Avalonia.Media.Immutable;
+using Avalonia.Reactive;
+using Avalonia.Rendering.Composition;
+using Avalonia.VisualTree;
 
 namespace Avalonia.Controls
 {
-    public class ExperimentalAcrylicBorder : Decorator
+    public class ExperimentalAcrylicBorder : Decorator, IVisualWithRoundRectClip
     {
         public static readonly StyledProperty<CornerRadius> CornerRadiusProperty =
             Border.CornerRadiusProperty.AddOwner<ExperimentalAcrylicBorder>();
 
-        public static readonly StyledProperty<ExperimentalAcrylicMaterial> MaterialProperty =
-            AvaloniaProperty.Register<ExperimentalAcrylicBorder, ExperimentalAcrylicMaterial>(nameof(Material));
+        public static readonly StyledProperty<ExperimentalAcrylicMaterial?> MaterialProperty =
+            AvaloniaProperty.Register<ExperimentalAcrylicBorder, ExperimentalAcrylicMaterial?>(nameof(Material));
 
-        private readonly BorderRenderHelper _borderRenderHelper = new BorderRenderHelper();
-
-        private IDisposable _subscription;
+        private IDisposable? _subscription;
+        private IDisposable? _materialSubscription;
 
         static ExperimentalAcrylicBorder()
         {
@@ -26,17 +25,16 @@ namespace Avalonia.Controls
                 CornerRadiusProperty);
         }
 
-
         /// <summary>
         /// Gets or sets the radius of the border rounded corners.
         /// </summary>
         public CornerRadius CornerRadius
         {
-            get { return GetValue(CornerRadiusProperty); }
-            set { SetValue(CornerRadiusProperty, value); }
+            get => GetValue(CornerRadiusProperty);
+            set => SetValue(CornerRadiusProperty, value);
         }
 
-        public ExperimentalAcrylicMaterial Material
+        public ExperimentalAcrylicMaterial? Material
         {
             get => GetValue(MaterialProperty);
             set => SetValue(MaterialProperty, value);
@@ -46,53 +44,80 @@ namespace Avalonia.Controls
         {
             base.OnAttachedToVisualTree(e);
 
-            var tl = (e.Root as TopLevel);
+            var tl = TopLevel.GetTopLevel(this);
+            if (tl != null)
+            {
 
-            _subscription = tl.GetObservable(TopLevel.ActualTransparencyLevelProperty)
-                .Subscribe(x =>
-                {
-                    switch (x)
+                _subscription = tl.GetObservable(TopLevel.ActualTransparencyLevelProperty)
+                    .Subscribe(x =>
                     {
-                        case WindowTransparencyLevel.Transparent:
-                        case WindowTransparencyLevel.None:
-                            Material.PlatformTransparencyCompensationLevel = tl.PlatformImpl.AcrylicCompensationLevels.TransparentLevel;
-                            break;
+                        if (tl.PlatformImpl is null || Material is null)
+                            return;
+                        if (x == WindowTransparencyLevel.Transparent || x == WindowTransparencyLevel.None)
+                            Material.PlatformTransparencyCompensationLevel =
+                                tl.PlatformImpl.AcrylicCompensationLevels.TransparentLevel;
+                        else if (x == WindowTransparencyLevel.Blur)
+                            Material.PlatformTransparencyCompensationLevel =
+                                tl.PlatformImpl.AcrylicCompensationLevels.BlurLevel;
+                        else if (x == WindowTransparencyLevel.AcrylicBlur)
+                            Material.PlatformTransparencyCompensationLevel =
+                                tl.PlatformImpl.AcrylicCompensationLevels.AcrylicBlurLevel;
+                    });
+            }
+            else if (Material != null)
+                Material.PlatformTransparencyCompensationLevel = 1;
 
-                        case WindowTransparencyLevel.Blur:
-                            Material.PlatformTransparencyCompensationLevel = tl.PlatformImpl.AcrylicCompensationLevels.BlurLevel;
-                            break;
+            UpdateMaterialSubscription();
+        }
 
-                        case WindowTransparencyLevel.AcrylicBlur:
-                            Material.PlatformTransparencyCompensationLevel = tl.PlatformImpl.AcrylicCompensationLevels.AcrylicBlurLevel;
-                            break;
-                    }
-                });
+        private void UpdateMaterialSubscription()
+        {
+            _materialSubscription?.Dispose();
+            _materialSubscription = null;
+            if (CompositionVisual == null)
+                return;
+            if (Material == null!)
+                return;
+            _materialSubscription = Observable.FromEventPattern<AvaloniaPropertyChangedEventArgs>(
+                    h => Material.PropertyChanged += h,
+                    h => Material.PropertyChanged -= h)
+                .Subscribe(_ => UpdateMaterialSubscription());
+            SyncMaterial(CompositionVisual);
+        }
+
+        private void SyncMaterial(CompositionVisual? visual)
+        {
+            if (visual is CompositionExperimentalAcrylicVisual v)
+            {
+                v.CornerRadius = CornerRadius;
+                v.Material = (Material?.ToImmutable()) is ImmutableExperimentalAcrylicMaterial material
+                    ? material
+                    : default(ImmutableExperimentalAcrylicMaterial);
+            }
+        }
+
+        protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+        {
+            if (change.Property == MaterialProperty)
+                UpdateMaterialSubscription();
+            if (change.Property == CornerRadiusProperty)
+                SyncMaterial(CompositionVisual);
+            base.OnPropertyChanged(change);
         }
 
         protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
         {
             base.OnDetachedFromVisualTree(e);
-
+            UpdateMaterialSubscription();
             _subscription?.Dispose();
         }
 
-        public override void Render(DrawingContext context)
+        private protected override CompositionDrawListVisual CreateCompositionVisual(Compositor compositor)
         {
-            if (context.PlatformImpl is IDrawingContextWithAcrylicLikeSupport idc)
-            {
-                var cornerRadius = CornerRadius;
+            var v = new CompositionExperimentalAcrylicVisual(compositor, this);
+            SyncMaterial(v);
 
-                idc.DrawRectangle(
-                    Material,
-                    new RoundedRect(
-                        new Rect(Bounds.Size),
-                        cornerRadius.TopLeft, cornerRadius.TopRight,
-                        cornerRadius.BottomRight, cornerRadius.BottomLeft));
-            }
-            else
-            {
-                _borderRenderHelper.Render(context, Bounds.Size, new Thickness(), CornerRadius, new ImmutableSolidColorBrush(Material.FallbackColor), null, default);
-            }
+            return v;
         }
 
         /// <summary>
@@ -114,5 +139,7 @@ namespace Avalonia.Controls
         {
             return LayoutHelper.ArrangeChild(Child, finalSize, Padding);
         }
+
+        CornerRadius IVisualWithRoundRectClip.ClipToBoundsRadius => CornerRadius;
     }
 }

@@ -11,10 +11,11 @@ using Avalonia.UnitTests;
 using Avalonia.VisualTree;
 using Xunit;
 using Avalonia.Media;
+using Avalonia.Controls.Documents;
 
 namespace Avalonia.Controls.UnitTests.Primitives
 {
-    public class TemplatedControlTests
+    public class TemplatedControlTests : ScopedTestBase
     {
         [Fact]
         public void Template_Doesnt_Get_Executed_On_Set()
@@ -27,7 +28,7 @@ namespace Avalonia.Controls.UnitTests.Primitives
                 return new Control();
             });
 
-            var target = new TemplatedControl
+            var target = new Avalonia.Controls.Primitives.TemplatedControl
             {
                 Template = template,
             };
@@ -46,7 +47,7 @@ namespace Avalonia.Controls.UnitTests.Primitives
                 return new Control();
             });
 
-            var target = new TemplatedControl
+            var target = new Avalonia.Controls.Primitives.TemplatedControl
             {
                 Template = template,
             };
@@ -59,7 +60,7 @@ namespace Avalonia.Controls.UnitTests.Primitives
         [Fact]
         public void ApplyTemplate_Should_Create_Visual_Children()
         {
-            var target = new TemplatedControl
+            var target = new Avalonia.Controls.Primitives.TemplatedControl
             {
                 Template = new FuncControlTemplate((_, __) => new Decorator
                 {
@@ -93,7 +94,7 @@ namespace Avalonia.Controls.UnitTests.Primitives
         [Fact]
         public void Templated_Children_Should_Have_TemplatedParent_Set()
         {
-            var target = new TemplatedControl
+            var target = new Avalonia.Controls.Primitives.TemplatedControl
             {
                 Template = new FuncControlTemplate((_, __) => new Decorator
                 {
@@ -111,7 +112,7 @@ namespace Avalonia.Controls.UnitTests.Primitives
             target.ApplyTemplate();
 
             var templatedParents = target.GetVisualDescendants()
-                .OfType<IControl>()
+                .OfType<Control>()
                 .Select(x => x.TemplatedParent)
                 .ToList();
 
@@ -122,7 +123,7 @@ namespace Avalonia.Controls.UnitTests.Primitives
         [Fact]
         public void Templated_Child_Should_Have_Parent_Set()
         {
-            var target = new TemplatedControl
+            var target = new Avalonia.Controls.Primitives.TemplatedControl
             {
                 Template = new FuncControlTemplate((_, __) => new Decorator())
             };
@@ -138,7 +139,7 @@ namespace Avalonia.Controls.UnitTests.Primitives
         [Fact]
         public void Changing_Template_Should_Clear_Old_Templated_Childs_Parent()
         {
-            var target = new TemplatedControl
+            var target = new Avalonia.Controls.Primitives.TemplatedControl
             {
                 Template = new FuncControlTemplate((_, __) => new Decorator())
             };
@@ -156,7 +157,7 @@ namespace Avalonia.Controls.UnitTests.Primitives
         [Fact]
         public void Nested_Templated_Control_Should_Not_Have_Template_Applied()
         {
-            var target = new TemplatedControl
+            var target = new Avalonia.Controls.Primitives.TemplatedControl
             {
                 Template = new FuncControlTemplate((_, __) => new ScrollViewer())
             };
@@ -170,36 +171,41 @@ namespace Avalonia.Controls.UnitTests.Primitives
         [Fact]
         public void Templated_Children_Should_Be_Styled()
         {
-            using (UnitTestApplication.Start(TestServices.MockStyler))
-            {
-                TestTemplatedControl target;
+            TestTemplatedControl target;
 
-                var root = new TestRoot
+            var root = new TestRoot
+            {
+                Styles =
                 {
-                    Child = target = new TestTemplatedControl
+                    new Style(x => x.Is<Control>())
                     {
-                        Template = new FuncControlTemplate((_, __) =>
+                        Setters =
                         {
-                            return new StackPanel
-                            {
-                                Children =
+                            new Setter(Control.TagProperty, "foo")
+                        }
+                    }
+                },
+                Child = target = new TestTemplatedControl
+                {
+                    Template = new FuncControlTemplate((_, __) =>
+                    {
+                        return new StackPanel
+                        {
+                            Children =
                                 {
                                     new TextBlock
                                     {
                                     }
                                 }
-                            };
-                        }),
-                    }
-                };
+                        };
+                    }),
+                }
+            };
 
-                target.ApplyTemplate();
+            target.ApplyTemplate();
 
-                var styler = Mock.Get(UnitTestApplication.Current.Services.Styler);
-                styler.Verify(x => x.ApplyStyles(It.IsAny<TestTemplatedControl>()), Times.Once());
-                styler.Verify(x => x.ApplyStyles(It.IsAny<StackPanel>()), Times.Once());
-                styler.Verify(x => x.ApplyStyles(It.IsAny<TextBlock>()), Times.Once());
-            }
+            foreach (var child in target.GetTemplateDescendants().OfType<Control>())
+                Assert.Equal("foo", child.Tag);
         }
 
         [Fact]
@@ -231,13 +237,13 @@ namespace Avalonia.Controls.UnitTests.Primitives
 
             target.ApplyTemplate();
 
-            var contentControl = target.GetTemplateChildren().OfType<ContentControl>().Single();
+            var contentControl = target.GetTemplateDescendants().OfType<ContentControl>().Single();
             contentControl.ApplyTemplate();
 
-            var border = contentControl.GetTemplateChildren().OfType<Border>().Single();
-            var presenter = contentControl.GetTemplateChildren().OfType<ContentPresenter>().Single();
-            var decorator = (Decorator)presenter.Content;
-            var textBlock = (TextBlock)decorator.Child;
+            var border = contentControl.GetTemplateDescendants().OfType<Border>().Single();
+            var presenter = contentControl.GetTemplateDescendants().OfType<ContentPresenter>().Single();
+            var decorator = (Decorator)presenter.Content!;
+            var textBlock = (TextBlock)decorator.Child!;
 
             Assert.Equal(target, contentControl.TemplatedParent);
             Assert.Equal(contentControl, border.TemplatedParent);
@@ -258,7 +264,7 @@ namespace Avalonia.Controls.UnitTests.Primitives
 
             target.TemplateApplied += (s, e) =>
             {
-                Assert.Equal(TemplatedControl.TemplateAppliedEvent, e.RoutedEvent);
+                Assert.Equal(Avalonia.Controls.Primitives.TemplatedControl.TemplateAppliedEvent, e.RoutedEvent);
                 Assert.Same(target, e.Source);
                 Assert.NotNull(e.NameScope);
                 raised = true;
@@ -283,7 +289,7 @@ namespace Avalonia.Controls.UnitTests.Primitives
             target.ApplyTemplate();
 
             var decorator = (Decorator)target.GetVisualChildren().Single();
-            var border = (Border)decorator.Child;
+            var border = (Border)decorator.Child!;
 
             Assert.Equal(target, decorator.TemplatedParent);
             Assert.Equal(target, border.TemplatedParent);
@@ -351,166 +357,154 @@ namespace Avalonia.Controls.UnitTests.Primitives
         [Fact]
         public void Removing_From_LogicalTree_Should_Not_Remove_Child()
         {
-            using (UnitTestApplication.Start(TestServices.RealStyler))
+            Border templateChild = new Border();
+            TestTemplatedControl target;
+            var root = new TestRoot
             {
-                Border templateChild = new Border();
-                TestTemplatedControl target;
-                var root = new TestRoot
+                Styles =
                 {
-                    Styles =
+                    new Style(x => x.OfType<TestTemplatedControl>())
                     {
-                        new Style(x => x.OfType<TestTemplatedControl>())
+                        Setters =
                         {
-                            Setters =
-                            {
-                                new Setter(
-                                    TemplatedControl.TemplateProperty,
-                                    new FuncControlTemplate((_, __) => new Decorator
-                                    {
-                                        Child = new Border(),
-                                    }))
-                            }
+                            new Setter(
+                                TemplatedControl.TemplateProperty,
+                                new FuncControlTemplate((_, __) => new Decorator
+                                {
+                                    Child = new Border(),
+                                }))
                         }
-                    },
-                    Child = target = new TestTemplatedControl()
-                };
+                    }
+                },
+                Child = target = new TestTemplatedControl()
+            };
 
-                Assert.NotNull(target.Template);
-                target.ApplyTemplate();
+            Assert.NotNull(target.Template);
+            target.ApplyTemplate();
 
-                root.Child = null;
+            root.Child = null;
 
-                Assert.Null(target.Template);
-                Assert.IsType<Decorator>(target.GetVisualChildren().Single());
-            }
+            Assert.Null(target.Template);
+            Assert.IsType<Decorator>(target.GetVisualChildren().Single());
         }
 
         [Fact]
         public void Re_adding_To_Same_LogicalTree_Should_Not_Recreate_Template()
         {
-            using (UnitTestApplication.Start(TestServices.RealStyler))
+            TestTemplatedControl target;
+            var root = new TestRoot
             {
-                TestTemplatedControl target;
-                var root = new TestRoot
+                Styles =
                 {
-                    Styles =
+                    new Style(x => x.OfType<TestTemplatedControl>())
                     {
-                        new Style(x => x.OfType<TestTemplatedControl>())
+                        Setters =
                         {
-                            Setters =
-                            {
-                                new Setter(
-                                    TemplatedControl.TemplateProperty,
-                                    new FuncControlTemplate((_, __) => new Decorator
-                                    {
-                                        Child = new Border(),
-                                    }))
-                            }
+                            new Setter(
+                                TemplatedControl.TemplateProperty,
+                                new FuncControlTemplate((_, __) => new Decorator
+                                {
+                                    Child = new Border(),
+                                }))
                         }
-                    },
-                    Child = target = new TestTemplatedControl()
-                };
+                    }
+                },
+                Child = target = new TestTemplatedControl()
+            };
 
-                Assert.NotNull(target.Template);
-                target.ApplyTemplate();
-                var expected = (Decorator)target.GetVisualChildren().Single();
+            Assert.NotNull(target.Template);
+            target.ApplyTemplate();
+            var expected = (Decorator)target.GetVisualChildren().Single();
 
-                root.Child = null;
-                root.Child = target;
-                target.ApplyTemplate();
+            root.Child = null;
+            root.Child = target;
+            target.ApplyTemplate();
 
-                Assert.Same(expected, target.GetVisualChildren().Single());
-            }
+            Assert.Same(expected, target.GetVisualChildren().Single());
         }
 
         [Fact]
         public void Re_adding_To_Different_LogicalTree_Should_Recreate_Template()
         {
-            using (UnitTestApplication.Start(TestServices.RealStyler))
+            TestTemplatedControl target;
+
+            var root = new TestRoot
             {
-                TestTemplatedControl target;
-
-                var root = new TestRoot
+                Styles =
                 {
-                    Styles =
+                    new Style(x => x.OfType<TestTemplatedControl>())
                     {
-                        new Style(x => x.OfType<TestTemplatedControl>())
+                        Setters =
                         {
-                            Setters =
-                            {
-                                new Setter(
-                                    TemplatedControl.TemplateProperty,
-                                    new FuncControlTemplate((_, __) => new Decorator
-                                    {
-                                        Child = new Border(),
-                                    }))
-                            }
+                            new Setter(
+                                TemplatedControl.TemplateProperty,
+                                new FuncControlTemplate((_, __) => new Decorator
+                                {
+                                    Child = new Border(),
+                                }))
                         }
-                    },
-                    Child = target = new TestTemplatedControl()
-                };
+                    }
+                },
+                Child = target = new TestTemplatedControl()
+            };
 
-                var root2 = new TestRoot
+            var root2 = new TestRoot
+            {
+                Styles =
                 {
-                    Styles =
+                    new Style(x => x.OfType<TestTemplatedControl>())
                     {
-                        new Style(x => x.OfType<TestTemplatedControl>())
+                        Setters =
                         {
-                            Setters =
-                            {
-                                new Setter(
-                                    TemplatedControl.TemplateProperty,
-                                    new FuncControlTemplate((_, __) => new Decorator
-                                    {
-                                        Child = new Border(),
-                                    }))
-                            }
+                            new Setter(
+                                TemplatedControl.TemplateProperty,
+                                new FuncControlTemplate((_, __) => new Decorator
+                                {
+                                    Child = new Border(),
+                                }))
                         }
-                    },
-                };
+                    }
+                },
+            };
 
-                Assert.NotNull(target.Template);
-                target.ApplyTemplate();
+            Assert.NotNull(target.Template);
+            target.ApplyTemplate();
 
-                var expected = (Decorator)target.GetVisualChildren().Single();
+            var expected = (Decorator)target.GetVisualChildren().Single();
 
-                root.Child = null;
-                root2.Child = target;
-                target.ApplyTemplate();
+            root.Child = null;
+            root2.Child = target;
+            target.ApplyTemplate();
 
-                var child = target.GetVisualChildren().Single();
-                Assert.NotNull(target.Template);
-                Assert.NotNull(child);
-                Assert.NotSame(expected, child);
-            }
+            var child = target.GetVisualChildren().Single();
+            Assert.NotNull(target.Template);
+            Assert.NotNull(child);
+            Assert.NotSame(expected, child);
         }
 
         [Fact]
         public void Moving_To_New_LogicalTree_Should_Detach_Attach_Template_Child()
         {
-            using (UnitTestApplication.Start(TestServices.RealStyler))
+            TestTemplatedControl target;
+            var root = new TestRoot
             {
-                TestTemplatedControl target;
-                var root = new TestRoot
+                Child = target = new TestTemplatedControl
                 {
-                    Child = target = new TestTemplatedControl
-                    {
-                        Template = new FuncControlTemplate((_, __) => new Decorator()),
-                    }
-                };
+                    Template = new FuncControlTemplate((_, __) => new Decorator()),
+                }
+            };
 
-                Assert.NotNull(target.Template);
-                target.ApplyTemplate();
+            Assert.NotNull(target.Template);
+            target.ApplyTemplate();
 
-                var templateChild = (ILogical)target.GetVisualChildren().Single();
-                Assert.True(templateChild.IsAttachedToLogicalTree);
+            var templateChild = (ILogical)target.GetVisualChildren().Single();
+            Assert.True(templateChild.IsAttachedToLogicalTree);
 
-                root.Child = null;
-                Assert.False(templateChild.IsAttachedToLogicalTree);
+            root.Child = null;
+            Assert.False(templateChild.IsAttachedToLogicalTree);
 
-                var newRoot = new TestRoot { Child = target };
-                Assert.True(templateChild.IsAttachedToLogicalTree);
-            }
+            var newRoot = new TestRoot { Child = target };
+            Assert.True(templateChild.IsAttachedToLogicalTree);
         }
 
         [Fact]
@@ -577,7 +571,7 @@ namespace Avalonia.Controls.UnitTests.Primitives
             Assert.Same(Brushes.Green, contentPresenter.Background);
         }
 
-        private static IControl ScrollingContentControlTemplate(ContentControl control, INameScope scope)
+        private static Control ScrollingContentControlTemplate(ContentControl control, INameScope scope)
         {
             return new Border
             {
@@ -603,6 +597,53 @@ namespace Avalonia.Controls.UnitTests.Primitives
             }.RegisterInNameScope(scope);
 
             return result;
+        }
+
+        [Fact]
+        public void TemplatedControl_LetterSpacing_Default_Value_Is_Zero()
+        {
+            var target = new TestTemplatedControl();
+            Assert.Equal(0, target.LetterSpacing);
+        }
+
+        [Fact]
+        public void TemplatedControl_LetterSpacing_Uses_TextElement_Property()
+        {
+            Assert.Same(TextElement.LetterSpacingProperty, TemplatedControl.LetterSpacingProperty);
+        }
+
+        [Fact]
+        public void TemplatedControl_LetterSpacing_Can_Be_Set_And_Retrieved()
+        {
+            var target = new TestTemplatedControl { LetterSpacing = 2.5 };
+            Assert.Equal(2.5, target.LetterSpacing);
+        }
+
+        [Fact]
+        public void TemplatedControl_LetterSpacing_Can_Be_Negative()
+        {
+            var target = new TestTemplatedControl { LetterSpacing = -1.5 };
+            Assert.Equal(-1.5, target.LetterSpacing);
+        }
+
+        [Fact]
+        public void TemplatedControl_LetterSpacing_Inherits_To_ContentPresenter()
+        {
+            using (UnitTestApplication.Start(TestServices.StyledWindow))
+            {
+                var target = new ContentControl
+                {
+                    LetterSpacing = 3.0,
+                    Content = "Test",
+                };
+                var root = new TestRoot { Child = target };
+
+                target.ApplyTemplate();
+
+                var presenter = target.Presenter;
+                Assert.NotNull(presenter);
+                Assert.Equal(3.0, presenter.LetterSpacing);
+            }
         }
     }
 }

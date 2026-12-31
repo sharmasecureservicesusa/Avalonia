@@ -1,3 +1,5 @@
 ﻿<ProjectConfiguration>
-  <Settings />
+  <Settings>
+    <IgnoreThisComponentCompletely>False</IgnoreThisComponentCompletely>
+  </Settings>
 </ProjectConfiguration>

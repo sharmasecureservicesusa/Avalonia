@@ -1,14 +1,19 @@
 using System;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Primitives.PopupPositioning;
+using Avalonia.Input;
 using Avalonia.Platform;
+using Avalonia.Threading;
 using Avalonia.Win32.Interop;
 
 namespace Avalonia.Win32
 {
-    class PopupImpl : WindowImpl, IPopupImpl
+    internal class PopupImpl : WindowImpl, IPopupImpl
     {
-        private readonly IWindowBaseImpl _parent;
+        private readonly IWindowBaseImpl? _parent;
         private bool _dropShadowHint = true;
+        private bool _isHitTestVisible = true;
         private Size? _maxAutoSize;
 
 
@@ -22,24 +27,6 @@ namespace Avalonia.Win32
             // Popups are always shown non-activated.
             UnmanagedMethods.ShowWindow(Handle.Handle, UnmanagedMethods.ShowWindowCommand.ShowNoActivate);
 
-            // We need to steal focus if it's held by a child window of our toplevel window
-            var parent = _parent;
-            while(parent != null)
-            {
-                if(parent is PopupImpl pi)
-                   parent = pi._parent;
-                else
-                    break;
-            }
-
-            if(parent == null)
-                return;
-
-            var focusOwner = UnmanagedMethods.GetFocus();
-            if (focusOwner != IntPtr.Zero &&
-                UnmanagedMethods.GetAncestor(focusOwner, UnmanagedMethods.GetAncestorFlags.GA_ROOT)
-                == parent.Handle.Handle)
-                UnmanagedMethods.SetFocus(parent.Handle.Handle);
         }
 
         protected override bool ShouldTakeFocusOnClick => false;
@@ -50,15 +37,11 @@ namespace Avalonia.Win32
             {
                 if (_maxAutoSize is null)
                 {
-                    var monitor = UnmanagedMethods.MonitorFromWindow(
-                        Hwnd,
-                        UnmanagedMethods.MONITOR.MONITOR_DEFAULTTONEAREST);
+                    var screen = base.Screen.ScreenFromHwnd(Hwnd, UnmanagedMethods.MONITOR.MONITOR_DEFAULTTONEAREST);
                     
-                    if (monitor != IntPtr.Zero)
+                    if (screen is not null)
                     {
-                        var info = UnmanagedMethods.MONITORINFO.Create();
-                        UnmanagedMethods.GetMonitorInfo(monitor, ref info);
-                        _maxAutoSize = info.rcWork.ToPixelRect().ToRect(RenderScaling).Size;
+                        _maxAutoSize = screen.WorkingArea.ToRect(RenderScaling).Size;
                     }
                 }
 
@@ -74,8 +57,7 @@ namespace Avalonia.Win32
                 UnmanagedMethods.WindowStyles.WS_CLIPCHILDREN;
 
             UnmanagedMethods.WindowStyles exStyle =
-                UnmanagedMethods.WindowStyles.WS_EX_TOOLWINDOW |
-                UnmanagedMethods.WindowStyles.WS_EX_TOPMOST;
+                UnmanagedMethods.WindowStyles.WS_EX_TOOLWINDOW;
 
             var result = UnmanagedMethods.CreateWindowEx(
                 (int)exStyle,
@@ -106,6 +88,8 @@ namespace Avalonia.Win32
                     goto default;
                 case UnmanagedMethods.WindowsMessage.WM_MOUSEACTIVATE:
                     return (IntPtr)UnmanagedMethods.MouseActivate.MA_NOACTIVATE;
+                case UnmanagedMethods.WindowsMessage.WM_NCHITTEST when !_isHitTestVisible:
+                    return (IntPtr)UnmanagedMethods.HitTestValues.HTTRANSPARENT;
                 default:
                     return base.WndProc(hWnd, msg, wParam, lParam);
             }
@@ -113,9 +97,9 @@ namespace Avalonia.Win32
 
         // This is needed because we are calling virtual methods from constructors
         // One fabulous design decision leads to another, I guess
-        static IWindowBaseImpl SaveParentHandle(IWindowBaseImpl parent)
+        private static IWindowBaseImpl SaveParentHandle(IWindowBaseImpl parent)
         {
-            s_parentHandle = parent.Handle.Handle;
+            s_parentHandle = parent.Handle!.Handle;
             return parent;
         }
 
@@ -126,8 +110,17 @@ namespace Avalonia.Win32
 
         }
 
-        private PopupImpl(IWindowBaseImpl parent, bool dummy) : base()
+        private PopupImpl(IWindowBaseImpl parent, bool dummy)
         {
+            _windowProperties = new WindowProperties
+            {
+                ShowInTaskbar = false,
+                IsResizable = false,
+                IsMinimizable = false,
+                IsMaximizable = false,
+                Decorations = WindowDecorations.None,
+            };
+
             _parent = parent;
             PopupPositioner = new ManagedPopupPositioner(new ManagedPopupPositionerPopupImplHelper(parent, MoveResize));
         }
@@ -135,11 +128,11 @@ namespace Avalonia.Win32
         private void MoveResize(PixelPoint position, Size size, double scaling)
         {
             Move(position);
-            Resize(size, PlatformResizeReason.Layout);
+            Resize(size, WindowResizeReason.Layout);
             //TODO: We ignore the scaling override for now
         }
 
-        private void EnableBoxShadow (IntPtr hwnd, bool enabled)
+        private static void EnableBoxShadow (IntPtr hwnd, bool enabled)
         {
             var classes = (int)UnmanagedMethods.GetClassLongPtr(hwnd, (int)UnmanagedMethods.ClassLongIndex.GCL_STYLE);
 
@@ -159,10 +152,34 @@ namespace Avalonia.Win32
         {
             _dropShadowHint = enabled;
 
-            if (Handle != null)
+            EnableBoxShadow(Handle.Handle, enabled);
+        }
+
+        public void SetHitTestVisible(bool isHitTestVisible)
+        {
+            _isHitTestVisible = isHitTestVisible;
+        }
+
+        public void TakeFocus()
+        {
+            var parent = _parent;
+
+            while (parent != null)
             {
-                EnableBoxShadow(Handle.Handle, enabled);
+                if (parent is PopupImpl pi)
+                    parent = pi._parent;
+                else
+                    break;
             }
+
+            if (parent == null)
+                return;
+
+            var focusOwner = UnmanagedMethods.GetFocus();
+            if (focusOwner != IntPtr.Zero &&
+                UnmanagedMethods.GetAncestor(focusOwner, UnmanagedMethods.GetAncestorFlags.GA_ROOT)
+                == parent.Handle?.Handle)
+                UnmanagedMethods.SetFocus(parent.Handle.Handle);
         }
 
         public IPopupPositioner PopupPositioner { get; }

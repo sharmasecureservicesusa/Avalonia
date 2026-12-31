@@ -1,30 +1,13 @@
 using Avalonia.Controls.Primitives;
-using Avalonia.Styling;
+using Avalonia.Metadata;
 
 namespace Avalonia.Controls.Templates
 {
     /// <summary>
     /// Interface representing a template used to build a <see cref="TemplatedControl"/>.
     /// </summary>
-    public interface IControlTemplate : ITemplate<ITemplatedControl, ControlTemplateResult>
+    [ControlTemplateScope]
+    public interface IControlTemplate : ITemplate<TemplatedControl, TemplateResult<Control>?>
     {
-    }
-
-    public class ControlTemplateResult
-    {
-        public IControl Control { get; }
-        public INameScope NameScope { get; }
-
-        public ControlTemplateResult(IControl control, INameScope nameScope)
-        {
-            Control = control;
-            NameScope = nameScope;
-        }
-
-        public void Deconstruct(out IControl control, out INameScope scope)
-        {
-            control = Control;
-            scope = NameScope;
-        }
     }
 }

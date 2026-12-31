@@ -21,7 +21,7 @@ class AvnAppMenu;
 @end
 
 @interface AvnMenuItem : NSMenuItem
-- (id) initWithAvnAppMenuItem: (AvnAppMenuItem*)menuItem;
+- (id) initWithAvnAppMenuItem: (const ComPtr<AvnAppMenuItem>&)menuItem;
 - (void)didSelectItem:(id)sender;
 @end
 
@@ -29,9 +29,8 @@ class AvnAppMenuItem : public ComSingleObject<IAvnMenuItem, &IID_IAvnMenuItem>
 {
 private:
     NSMenuItem* _native; // here we hold a pointer to an AvnMenuItem
-    IAvnActionCallback* _callback;
-    IAvnPredicateCallback* _predicate;
-    bool _isSeparator;
+    ComPtr<IAvnActionCallback> _callback;
+    ComPtr<IAvnPredicateCallback> _predicate;
     bool _isCheckable;
     
 public:
@@ -41,16 +40,20 @@ public:
     
     NSMenuItem* GetNative();
     
-    virtual HRESULT SetSubMenu (IAvnMenu* menu) override;
+    virtual HRESULT SetSubMenu (const ComPtr<IAvnMenu>& menu) override;
     
     virtual HRESULT SetTitle (char* utf8String) override;
-    
+
+    virtual HRESULT SetToolTip (char* utf8String) override;
+
     virtual HRESULT SetGesture (AvnKey key, AvnInputModifiers modifiers) override;
     
-    virtual HRESULT SetAction (IAvnPredicateCallback* predicate, IAvnActionCallback* callback) override;
+    virtual HRESULT SetAction (const ComPtr<IAvnPredicateCallback>& predicate, const ComPtr<IAvnActionCallback>& callback) override;
     
     virtual HRESULT SetIsChecked (bool isChecked) override;
-    
+
+    virtual HRESULT SetIsVisible (bool isVisible) override;
+        
     virtual HRESULT SetToggleType (AvnMenuItemToggleType toggleType) override;
     
     virtual HRESULT SetIcon (void* data, size_t length) override;
@@ -60,16 +63,24 @@ public:
     void RaiseOnClicked();
 };
 
+class AvnAppMenu;
+
+@interface AvnMenuDelegate : NSObject<NSMenuDelegate>
+- (id) initWithParent: (const ComPtr<AvnAppMenu>&) parent;
+@end
+
+
 class AvnAppMenu : public ComSingleObject<IAvnMenu, &IID_IAvnMenu>
 {
 private:
     AvnMenu* _native;
     ComPtr<IAvnMenuEvents> _baseEvents;
+    AvnMenuDelegate* _delegate;
     
 public:
     FORWARD_IUNKNOWN()
     
-    AvnAppMenu(IAvnMenuEvents* events);
+    AvnAppMenu(const ComPtr<IAvnMenuEvents>& events);
 
     AvnMenu* GetNative();
     
@@ -77,9 +88,9 @@ public:
     void RaiseOpening();
     void RaiseClosed();
     
-    virtual HRESULT InsertItem (int index, IAvnMenuItem* item) override;
+    virtual HRESULT InsertItem (int index, const ComPtr<IAvnMenuItem>& item) override;
     
-    virtual HRESULT RemoveItem (IAvnMenuItem* item) override;
+    virtual HRESULT RemoveItem (const ComPtr<IAvnMenuItem>& item) override;
     
     virtual HRESULT SetTitle (char* utf8String) override;
     
@@ -87,9 +98,6 @@ public:
 };
 
 
-@interface AvnMenuDelegate : NSObject<NSMenuDelegate>
-- (id) initWithParent: (AvnAppMenu*) parent;
-@end
 
 #endif
 

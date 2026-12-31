@@ -1,23 +1,17 @@
-using System.Linq;
 using Avalonia.Controls;
-using Avalonia.Markup.Xaml;
 using Avalonia.Media;
+using ControlCatalog.ViewModels;
 
 namespace ControlCatalog.Pages
 {
-    public class ComboBoxPage : UserControl
+    public partial class ComboBoxPage : ContentPage
     {
         public ComboBoxPage()
         {
-            this.InitializeComponent();
-        }
-
-        private void InitializeComponent()
-        {
-            AvaloniaXamlLoader.Load(this);
-            var fontComboBox = this.Find<ComboBox>("fontComboBox");
-            fontComboBox.Items = FontManager.Current.GetInstalledFontFamilyNames().Select(x => new FontFamily(x));
+            InitializeComponent();
+            fontComboBox.ItemsSource = FontManager.Current.SystemFonts;
             fontComboBox.SelectedIndex = 0;
+            DataContext = new ComboBoxPageViewModel();
         }
     }
 }

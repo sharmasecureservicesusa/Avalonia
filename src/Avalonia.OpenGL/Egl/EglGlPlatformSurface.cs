@@ -1,52 +1,94 @@
+using System;
+using Avalonia.Metadata;
 using Avalonia.OpenGL.Surfaces;
+using Avalonia.Platform;
 
 namespace Avalonia.OpenGL.Egl
 {
     public class EglGlPlatformSurface : EglGlPlatformSurfaceBase
     {
-        private readonly EglPlatformOpenGlInterface _egl;
-        private readonly IEglWindowGlPlatformSurfaceInfo _info;
+        public interface IEglWindowGlPlatformSurfaceInfo
+        {
+            IntPtr Handle { get; }
+            PixelSize Size { get; }
+            double Scaling { get; }
+        }
         
-        public EglGlPlatformSurface(EglPlatformOpenGlInterface egl, IEglWindowGlPlatformSurfaceInfo info) : base()
+        [PrivateApi]
+        public interface IEglWindowGlPlatformSurfaceInfoWithWaitPolicy : IEglWindowGlPlatformSurfaceInfo
         {
-            _egl = egl;
+            public bool SkipWaits { get; }
+        }
+        
+        private readonly IEglWindowGlPlatformSurfaceInfo _info;
+        private readonly bool _usePartialPresentation;
+        
+        public EglGlPlatformSurface(IEglWindowGlPlatformSurfaceInfo info) : this(info, false)
+        {
+        }
+
+        internal EglGlPlatformSurface(IEglWindowGlPlatformSurfaceInfo info, bool usePartialPresentation)
+        {
             _info = info;
+            _usePartialPresentation = usePartialPresentation;
         }
 
-        public override IGlPlatformSurfaceRenderTarget CreateGlRenderTarget()
+        public override IGlPlatformSurfaceRenderTarget CreateGlRenderTarget(IGlContext context)
         {
-            var glSurface = _egl.CreateWindowSurface(_info.Handle);
-            return new RenderTarget(_egl, glSurface, _info);
+            var eglContext = (EglContext)context;
+            
+            var glSurface = eglContext.Display.CreateWindowSurface(_info.Handle);
+            return new RenderTarget(glSurface, eglContext, _info, _usePartialPresentation);
         }
 
-        class RenderTarget : EglPlatformSurfaceRenderTargetBase
+        private class RenderTarget : EglPlatformSurfaceRenderTargetBase
         {
-            private readonly EglPlatformOpenGlInterface _egl;
-            private EglSurface _glSurface;
+            private EglSurface? _glSurface;
             private readonly IEglWindowGlPlatformSurfaceInfo _info;
             private PixelSize _currentSize;
+            private IntPtr _handle;
 
-            public RenderTarget(EglPlatformOpenGlInterface egl,
-                EglSurface glSurface, IEglWindowGlPlatformSurfaceInfo info) : base(egl)
+            public RenderTarget(EglSurface glSurface, EglContext context, IEglWindowGlPlatformSurfaceInfo info,
+                bool usePartialPresentation) : base(context)
             {
-                _egl = egl;
                 _glSurface = glSurface;
                 _info = info;
                 _currentSize = info.Size;
+                _handle = _info.Handle;
+                SkipWaits = info is IEglWindowGlPlatformSurfaceInfoWithWaitPolicy { SkipWaits: true };
+                UsePartialPresentation = usePartialPresentation;
             }
 
-            public override void Dispose() => _glSurface.Dispose();
-            
-            public override IGlPlatformSurfaceRenderingSession BeginDraw()
+            protected override bool SkipWaits { get; }
+            protected override bool UsePartialPresentation { get; }
+
+            public override void Dispose()
             {
-                if (_info.Size != _currentSize || _glSurface == null)
+                base.Dispose();
+                _glSurface?.Dispose();
+            }
+
+            public override IGlPlatformSurfaceRenderingSession BeginDrawCore(IRenderTarget.RenderTargetSceneInfo sceneInfo)
+            {
+                // TODO: use expectedPixelSize
+                var handle = _info.Handle;
+
+                var size = _info.Size;
+                if (size != _currentSize
+                    || _handle != handle
+                    || _glSurface == null)
                 {
                     _glSurface?.Dispose();
                     _glSurface = null;
-                    _glSurface = _egl.CreateWindowSurface(_info.Handle);
-                    _currentSize = _info.Size;
+                    _currentSize = size;
+                    _handle = handle;
+                    if (handle == IntPtr.Zero)
+                    {
+                        throw new RenderTargetNotReadyException();
+                    }
+                    _glSurface = Context.Display.CreateWindowSurface(handle);
                 }
-                return base.BeginDraw(_glSurface, _info);
+                return base.BeginDraw(_glSurface, size, _info.Scaling);
             }
         }
     }

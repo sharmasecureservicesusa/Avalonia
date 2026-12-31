@@ -1,168 +1,327 @@
-using System.Reactive;
+using System;
+using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Controls.Notifications;
+using Avalonia.Controls.Chrome;
 using Avalonia.Dialogs;
-using Avalonia.Platform;
-using System;
+using Avalonia.Media;
+using Avalonia.Styling;
+using ControlCatalog.Models;
+using ControlCatalog.Pages;
 using MiniMvvm;
 
 namespace ControlCatalog.ViewModels
 {
-    class MainWindowViewModel : ViewModelBase
+    partial class MainWindowViewModel : ViewModelBase
     {
-        private IManagedNotificationManager _notificationManager;
+        public SettingsViewModel SettingsViewModel { get; } = new SettingsViewModel();
 
-        private bool _isMenuItemChecked = true;
-        private WindowState _windowState;
-        private WindowState[] _windowStates;
-        private int _transparencyLevel;
-        private ExtendClientAreaChromeHints _chromeHints;
-        private bool _extendClientAreaEnabled;
-        private bool _systemTitleBarEnabled;        
-        private bool _preferSystemChromeEnabled;
-        private double _titleBarHeight;
+        public static PageItem HomeItem { get; } = new PageItem("Home", () => new HomePage(), StreamGeometry.Parse(Icons.Home), "Overview of everything in the catalog", null);
+        public static PageItem? SettingsItem { get; private set;}
 
-        public MainWindowViewModel(IManagedNotificationManager notificationManager)
+        public MainWindowViewModel()
         {
-            _notificationManager = notificationManager;
-
-            ShowCustomManagedNotificationCommand = MiniCommand.Create(() =>
-            {
-                NotificationManager.Show(new NotificationViewModel(NotificationManager) { Title = "Hey There!", Message = "Did you know that Avalonia now supports Custom In-Window Notifications?" });
-            });
-
-            ShowManagedNotificationCommand = MiniCommand.Create(() =>
-            {
-                NotificationManager.Show(new Avalonia.Controls.Notifications.Notification("Welcome", "Avalonia now supports Notifications.", NotificationType.Information));
-            });
-
-            ShowNativeNotificationCommand = MiniCommand.Create(() =>
-            {
-                NotificationManager.Show(new Avalonia.Controls.Notifications.Notification("Error", "Native Notifications are not quite ready. Coming soon.", NotificationType.Error));
-            });
-
             AboutCommand = MiniCommand.CreateFromTask(async () =>
             {
                 var dialog = new AboutAvaloniaDialog();
 
-                var mainWindow = (App.Current.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow;
-
-                await dialog.ShowDialog(mainWindow);
+                if ((App.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow is { } mainWindow)
+                {
+                    await dialog.ShowDialog(mainWindow);
+                }
             });
-
             ExitCommand = MiniCommand.Create(() =>
             {
-                (App.Current.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime).Shutdown();
+                (App.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown();
             });
-
-            ToggleMenuItemCheckedCommand = MiniCommand.Create(() =>
+            SettingsItem = new PageItem("Settings", () => new SettingsPage(SettingsViewModel), StreamGeometry.Parse(Icons.Settings), "Theme, transparency and window options", null);
+            NavigateToPageCommand = MiniCommand.Create<PageItem>(NavigateToItem);
+            SettingsCommand = MiniCommand.Create(async () =>
             {
-                IsMenuItemChecked = !IsMenuItemChecked;
-            });
+                if (CurrentPageItem == SettingsItem)
+                    return;
 
-            WindowState = WindowState.Normal;
-
-            WindowStates = new WindowState[]
-            {
-                WindowState.Minimized,
-                WindowState.Normal,
-                WindowState.Maximized,
-                WindowState.FullScreen,
-            };
-
-            this.WhenAnyValue(x => x.SystemTitleBarEnabled, x=>x.PreferSystemChromeEnabled)
-                .Subscribe(x =>
+                if (Navigator is { } navigator)
                 {
-                    var hints = ExtendClientAreaChromeHints.NoChrome | ExtendClientAreaChromeHints.OSXThickTitleBar;
+                    NavigateToItem(SettingsItem);
+                }
+            });
 
-                    if(x.Item1)
-                    {
-                        hints |= ExtendClientAreaChromeHints.SystemChrome;
-                    }
+            HomeCommand = MiniCommand.Create(async () =>
+            {
+                if (CurrentPageItem == HomeItem)
+                    return;
 
-                    if(x.Item2)
-                    {
-                        hints |= ExtendClientAreaChromeHints.PreferSystemChrome;
-                    }
+                if (Navigator is { } navigator)
+                {
+                    NavigateToItem(HomeItem);
+                }
+            });
 
-                    ChromeHints = hints;
-                });
-
-            SystemTitleBarEnabled = true;            
             TitleBarHeight = -1;
-        }        
+            CanResize = true;
+            CanMinimize = true;
+            CanMaximize = true;
 
-        public int TransparencyLevel
-        {
-            get { return _transparencyLevel; }
-            set { this.RaiseAndSetIfChanged(ref _transparencyLevel, value); }
-        }        
+            Filter();
+        }
 
-        public ExtendClientAreaChromeHints ChromeHints
-        {
-            get { return _chromeHints; }
-            set { this.RaiseAndSetIfChanged(ref _chromeHints, value); }
-        }        
+        public IReadOnlyList<HomeSection> HomeSections =>
+            // Home page doesn't have a section title and should be excluded from this list
+            field ??= _pageSections.Where(s => !string.IsNullOrEmpty(s.Title)).ToArray();
+
+        public INavigation? Navigator { get; internal set; }
+
+        private bool _isSearching;
 
         public bool ExtendClientAreaEnabled
         {
-            get { return _extendClientAreaEnabled; }
-            set { this.RaiseAndSetIfChanged(ref _extendClientAreaEnabled, value); }
-        }        
-
-        public bool SystemTitleBarEnabled
-        {
-            get { return _systemTitleBarEnabled; }
-            set { this.RaiseAndSetIfChanged(ref _systemTitleBarEnabled, value); }
-        }        
-
-        public bool PreferSystemChromeEnabled
-        {
-            get { return _preferSystemChromeEnabled; }
-            set { this.RaiseAndSetIfChanged(ref _preferSystemChromeEnabled, value); }
-        }        
+            get;
+            set => RaiseAndSetIfChanged(ref field, value);
+        }
 
         public double TitleBarHeight
         {
-            get { return _titleBarHeight; }
-            set { this.RaiseAndSetIfChanged(ref _titleBarHeight, value); }
+            get;
+            set => RaiseAndSetIfChanged(ref field, value);
         }
 
-        public WindowState WindowState
+        public bool IsSystemBarVisible
         {
-            get { return _windowState; }
-            set { this.RaiseAndSetIfChanged(ref _windowState, value); }
+            get;
+            set => RaiseAndSetIfChanged(ref field, value);
         }
 
-        public WindowState[] WindowStates
+        public bool DisplayEdgeToEdge
         {
-            get { return _windowStates; }
-            set { this.RaiseAndSetIfChanged(ref _windowStates, value); }
+            get;
+            set => RaiseAndSetIfChanged(ref field, value);
         }
 
-        public IManagedNotificationManager NotificationManager
+        public Thickness SafeAreaPadding
         {
-            get { return _notificationManager; }
-            set { this.RaiseAndSetIfChanged(ref _notificationManager, value); }
+            get;
+            set => RaiseAndSetIfChanged(ref field, value);
         }
 
-        public bool IsMenuItemChecked
+        public bool CanResize
         {
-            get { return _isMenuItemChecked; }
-            set { this.RaiseAndSetIfChanged(ref _isMenuItemChecked, value); }
+            get;
+            set => RaiseAndSetIfChanged(ref field, value);
         }
 
-        public MiniCommand ShowCustomManagedNotificationCommand { get; }
+        public bool CanMinimize
+        {
+            get;
+            set => RaiseAndSetIfChanged(ref field, value);
+        }
 
-        public MiniCommand ShowManagedNotificationCommand { get; }
+        public bool CanMaximize
+        {
+            get;
+            set => RaiseAndSetIfChanged(ref field, value);
+        }
 
-        public MiniCommand ShowNativeNotificationCommand { get; }
+        public ControlTheme? DecorationsTheme
+        {
+            get;
+            set => RaiseAndSetIfChanged(ref field, value);
+        }
+
+        public TitleBarDecorations TitleBarDecorations
+        {
+            get;
+            set => RaiseAndSetIfChanged(ref field, value);
+        } = TitleBarDecorations.All;
+
+        public bool ShowTitle
+        {
+            get => HasTitleBarDecoration(TitleBarDecorations.Title);
+            set => SetTitleBarDecoration(TitleBarDecorations.Title, value);
+        }
+
+        public bool ShowFullScreenButton
+        {
+            get => HasTitleBarDecoration(TitleBarDecorations.FullScreenButton);
+            set => SetTitleBarDecoration(TitleBarDecorations.FullScreenButton, value);
+        }
+
+        public bool ShowMinimizeButton
+        {
+            get => HasTitleBarDecoration(TitleBarDecorations.MinimizeButton);
+            set => SetTitleBarDecoration(TitleBarDecorations.MinimizeButton, value);
+        }
+
+        public bool ShowMaximizeButton
+        {
+            get => HasTitleBarDecoration(TitleBarDecorations.MaximizeButton);
+            set => SetTitleBarDecoration(TitleBarDecorations.MaximizeButton, value);
+        }
+
+        public bool ShowCloseButton
+        {
+            get => HasTitleBarDecoration(TitleBarDecorations.CloseButton);
+            set => SetTitleBarDecoration(TitleBarDecorations.CloseButton, value);
+        }
+
+        public PageItem? CurrentPageItem
+        {
+            get;
+            set => RaiseAndSetIfChanged(ref field, value);
+        }
+
+        public PageItem? LastActivePageItem
+        {
+            get;
+            set => RaiseAndSetIfChanged(ref field, value);
+        }
+
+        public bool IsDrawerOpened
+        {
+            get;
+            set
+            {
+                if (!RaiseAndSetIfChanged(ref field, value))
+                {
+                    return;
+                }
+
+                // With the drawer shut the page list is hidden, so the section itself carries the marker.
+                foreach (var section in _pageSections)
+                {
+                    section.IsExpanded = value && (_isSearching ? section.IsSectionVisible : section.IsCurrent);
+                }
+            }
+        } = true;
+
+        public SplitViewDisplayMode DisplayMode
+        {
+            get;
+            set => RaiseAndSetIfChanged(ref field, value);
+        }
+
+        public string? Query
+        {
+            get;
+            set
+            {
+                RaiseAndSetIfChanged(ref field, value);
+
+                Filter(value);
+            }
+        } = "";
+
+        private bool HasTitleBarDecoration(TitleBarDecorations decoration)
+            => (TitleBarDecorations & decoration) != 0;
+
+        private void SetTitleBarDecoration(TitleBarDecorations decoration, bool value, [CallerMemberName] string? propertyName = null)
+        {
+            var newDecorations = value ? TitleBarDecorations | decoration : TitleBarDecorations & ~decoration;
+            if (newDecorations == TitleBarDecorations)
+                return;
+
+            TitleBarDecorations = newDecorations;
+            RaisePropertyChanged(propertyName);
+            RaisePropertyChanged(nameof(TitleBarDecorations));
+        }
 
         public MiniCommand AboutCommand { get; }
 
         public MiniCommand ExitCommand { get; }
 
-        public MiniCommand ToggleMenuItemCheckedCommand { get; }
+        public MiniCommand NavigateToPageCommand { get; }
+
+        public MiniCommand SettingsCommand { get; }
+
+        public MiniCommand HomeCommand { get; }
+
+        public Win32Properties.WindowCornerPreference[] Win32WindowCornerPreferences { get; } =
+            Enum.GetValues<Win32Properties.WindowCornerPreference>();
+
+        public Win32Properties.WindowCornerPreference Win32WindowCornerPreference
+        {
+            get;
+            set => RaiseAndSetIfChanged(ref field, value);
+        }
+
+        public void NavigateToItem(PageItem item)
+        {
+            _ = NavigateToAsync(item);
+        }
+
+        private async Task NavigateToAsync(PageItem? item)
+        {
+            if (item is null || Navigator is null)
+                return;
+
+            // A gallery may have pushed a sample on top of its page. Drop it first: replacing the top page
+            // would leave the previous page below the new one, and the shell would show a back button that
+            // leads to a page the drawer no longer selects.
+            if (Navigator.StackDepth > 1)
+                await Navigator.PopToRootAsync(null);
+
+            if (item != CurrentPageItem)
+            {
+                var page = item.CreatePage();
+                CurrentPageItem = item;
+
+                foreach (var section in _pageSections)
+                {
+                    // A section's own page counts too, so the section stays open when the drawer comes back.
+                    section.CurrentPage = section.PageItem == item || section.Title == item.Section ? item : null;
+
+                    if (section.IsCurrent && IsDrawerOpened)
+                    {
+                        section.IsExpanded = true;
+                    }
+                }
+
+                await Navigator.ReplaceAsync(page);
+
+                if (DisplayMode == SplitViewDisplayMode.CompactOverlay || DisplayMode == SplitViewDisplayMode.Overlay)
+                    IsDrawerOpened = false;
+
+                LastActivePageItem = item;
+            }
+        }
+
+        public void Filter(string? query = "")
+        {
+
+            // Left panel items are sorted alphabetically
+            var allPages = _pageSections
+                .SelectMany(cat => cat.Items?.ToArray() ?? Array.Empty<PageItem>())
+                .OrderBy(p => p.Header);
+
+            var querySearchKey = query != null ? PageItem.CreateSearchKey(query) : "";
+            var isDefaultVisible = string.IsNullOrWhiteSpace(query) || string.IsNullOrWhiteSpace(querySearchKey);
+            _isSearching = !isDefaultVisible;
+
+            foreach (var page in allPages)
+            {
+                page.IsVisible = isDefaultVisible;
+            }
+
+            if (!string.IsNullOrWhiteSpace(querySearchKey))
+            {
+                foreach (var item in allPages)
+                {
+                    if (item.MatchesSearch(querySearchKey))
+                    {
+                        item.IsVisible = true;
+                    }
+                }
+            }
+
+            foreach (var section in _pageSections)
+            {
+                section.IsExpanded = isDefaultVisible ? section.IsCurrent : section.IsSectionVisible;
+            }
+        }
     }
 }

@@ -1,104 +1,137 @@
 using System;
 using System.Collections.Generic;
-using System.Reactive.Disposables;
 using Avalonia.Controls.Primitives.PopupPositioning;
+using Avalonia.Diagnostics;
+using Avalonia.Input;
+using Avalonia.Input.TextInput;
 using Avalonia.Interactivity;
 using Avalonia.Media;
-using Avalonia.Threading;
-using Avalonia.VisualTree;
+using Avalonia.Metadata;
+using Avalonia.Platform;
 
 namespace Avalonia.Controls.Primitives
 {
-    public class OverlayPopupHost : ContentControl, IPopupHost, IInteractive, IManagedPopupPositionerPopup
+    public class OverlayPopupHost : ContentControl, IPopupHost, IManagedPopupPositionerPopup
     {
-        private readonly OverlayLayer _overlayLayer;
-        private PopupPositionerParameters _positionerParameters = new PopupPositionerParameters();
-        private ManagedPopupPositioner _positioner;
-        private Point _lastRequestedPosition;
-        private bool _shown;
+        /// <summary>
+        /// Defines the <see cref="Transform"/> property.
+        /// </summary>
+        public static readonly StyledProperty<Transform?> TransformProperty =
+            PopupRoot.TransformProperty.AddOwner<OverlayPopupHost>();
 
-        public OverlayPopupHost(OverlayLayer overlayLayer)
+        private readonly PopupOverlayLayer _overlayLayer;
+        private readonly ManagedPopupPositioner _positioner;
+        private readonly IKeyboardNavigationHandler? _keyboardNavigationHandler;
+        internal IKeyboardNavigationHandler Tests_KeyboardNavigationHandler => _keyboardNavigationHandler!;
+        private Point _lastRequestedPosition;
+        private PopupPositionRequest? _popupPositionRequest;
+        private Size _popupSize;
+        private Thickness _childMargin;
+        private bool _needsUpdate;
+
+        static OverlayPopupHost()
+            => KeyboardNavigation.TabNavigationProperty.OverrideDefaultValue<OverlayPopupHost>(KeyboardNavigationMode.Cycle);
+
+        internal OverlayPopupHost(PopupOverlayLayer overlayLayer)
         {
             _overlayLayer = overlayLayer;
             _positioner = new ManagedPopupPositioner(this);
+            _keyboardNavigationHandler = AvaloniaLocator.Current.GetService<IKeyboardNavigationHandler>();
+            _keyboardNavigationHandler?.SetOwner(this);
         }
 
-        public void SetChild(IControl control)
+        /// <inheritdoc />
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("AvaloniaProperty", "AVP1012", Justification = "Explicit set")]
+        void IPopupHost.SetChild(Control? control)
         {
             Content = control;
         }
 
-        public IVisual HostedVisualTreeRoot => null;
-        
-        /// <inheritdoc/>
-        IInteractive IInteractive.InteractiveParent => Parent;
+        /// <inheritdoc />
+        public Visual? HostedVisualTreeRoot => null;
 
+        /// <inheritdoc />
+        public Transform? Transform
+        {
+            get => GetValue(TransformProperty);
+            set => SetValue(TransformProperty, value);
+        }
+
+        bool IPopupHost.Topmost
+        {
+            get => false;
+            set { /* Not currently supported in overlay popups */ }
+        }
+        
+        /// <inheritdoc />
+        internal override Interactive? InteractiveParent => Parent as Interactive;
+
+        /// <inheritdoc />
         public void Dispose() => Hide();
 
-
+        /// <inheritdoc />
         public void Show()
         {
             _overlayLayer.Children.Add(this);
-            _shown = true;
+
+            if (Content is Visual { IsAttachedToVisualTree: false })
+            {
+                // We need to force a measure pass so any descendants are built, for focus to work.
+                UpdateLayout();
+            }
         }
 
+        /// <inheritdoc />
         public void Hide()
         {
             _overlayLayer.Children.Remove(this);
-            _shown = false;
         }
 
-        public IDisposable BindConstraints(AvaloniaObject popup, StyledProperty<double> widthProperty, StyledProperty<double> minWidthProperty,
-            StyledProperty<double> maxWidthProperty, StyledProperty<double> heightProperty, StyledProperty<double> minHeightProperty,
-            StyledProperty<double> maxHeightProperty, StyledProperty<bool> topmostProperty)
+        void IPopupHost.TakeFocus()
         {
-            // Topmost property is not supported
-            var bindings = new List<IDisposable>();
-
-            void Bind(AvaloniaProperty what, AvaloniaProperty to) => bindings.Add(this.Bind(what, popup[~to]));
-            Bind(WidthProperty, widthProperty);
-            Bind(MinWidthProperty, minWidthProperty);
-            Bind(MaxWidthProperty, maxWidthProperty);
-            Bind(HeightProperty, heightProperty);
-            Bind(MinHeightProperty, minHeightProperty);
-            Bind(MaxHeightProperty, maxHeightProperty);
-            
-            return Disposable.Create(() =>
-            {
-                foreach (var x in bindings)
-                    x.Dispose();
-            });
+            // Nothing to do here: overlay popups are implemented inside the window.
         }
 
-        public void ConfigurePosition(IVisual target, PlacementMode placement, Point offset,
-            PopupAnchor anchor = PopupAnchor.None, PopupGravity gravity = PopupGravity.None,
-            PopupPositionerConstraintAdjustment constraintAdjustment = PopupPositionerConstraintAdjustment.All,
-            Rect? rect = null)
+        /// <inheritdoc />
+        void IPopupHost.ConfigurePosition(PopupPositionRequest positionRequest)
         {
-            _positionerParameters.ConfigurePosition((TopLevel)_overlayLayer.GetVisualRoot(), target, placement, offset, anchor,
-                gravity, constraintAdjustment, rect);
+            _popupPositionRequest = positionRequest;
+            _needsUpdate = true;
             UpdatePosition();
         }
 
+        /// <inheritdoc />
         protected override Size ArrangeOverride(Size finalSize)
         {
-            if (_positionerParameters.Size != finalSize)
+            var reposition = false;
+
+            var newMargin = Presenter?.Child?.Margin ?? default;
+            if (newMargin != _childMargin)
             {
-                _positionerParameters.Size = finalSize;
+                _childMargin = newMargin;
+                reposition = true;
+            }
+
+            if (_popupSize != finalSize)
+            {
+                _popupSize = finalSize;
+                reposition = true;
+            }
+
+            if (reposition)
+            {
+                _needsUpdate = true;
                 UpdatePosition();
             }
             return base.ArrangeOverride(finalSize);
         }
 
-
         private void UpdatePosition()
         {
-            // Don't bother the positioner with layout system artifacts
-            if (_positionerParameters.Size.Width == 0 || _positionerParameters.Size.Height == 0)
-                return;
-            if (_shown)
+            if (_needsUpdate && _popupPositionRequest is not null)
             {
-                _positioner.Update(_positionerParameters);
+                _needsUpdate = false;
+                _positioner.Update(TopLevel.GetTopLevel(_overlayLayer)!, _popupPositionRequest, _popupSize, _childMargin, FlowDirection);
             }
         }
 
@@ -107,6 +140,13 @@ namespace Avalonia.Controls.Primitives
             get
             {
                 var rc = new Rect(default, _overlayLayer.AvailableSize);
+                var topLevel = TopLevel.GetTopLevel(this);
+                if(topLevel != null)
+                {
+                    var padding = topLevel.InsetsManager?.SafeAreaPadding ?? default;
+                    rc = rc.Deflate(padding);
+                }
+
                 return new[] {new ManagedPopupPositionerScreenInfo(rc, rc)};
             }
         }
@@ -117,28 +157,32 @@ namespace Avalonia.Controls.Primitives
         void IManagedPopupPositionerPopup.MoveAndResize(Point devicePoint, Size virtualSize)
         {
             _lastRequestedPosition = devicePoint;
-            Dispatcher.UIThread.Post(() =>
+            MediaContext.Instance.BeginInvokeOnRender(() =>
             {
-                OverlayLayer.SetLeft(this, _lastRequestedPosition.X);
-                OverlayLayer.SetTop(this, _lastRequestedPosition.Y);
-            }, DispatcherPriority.Layout);
+                Canvas.SetLeft(this, _lastRequestedPosition.X);
+                Canvas.SetTop(this, _lastRequestedPosition.Y);
+            });
         }
 
         double IManagedPopupPositionerPopup.Scaling => 1;
-       
-        public static IPopupHost CreatePopupHost(IVisual target, IAvaloniaDependencyResolver dependencyResolver)
+        
+        internal static IPopupHost CreatePopupHost(Visual target, IAvaloniaDependencyResolver? dependencyResolver, bool shouldUseOverlayLayer)
         {
-            var platform = (target.GetVisualRoot() as TopLevel)?.PlatformImpl?.CreatePopup();
-            if (platform != null)
-                return new PopupRoot((TopLevel)target.GetVisualRoot(), platform, dependencyResolver);
-            
-            var overlayLayer = OverlayLayer.GetOverlayLayer(target);
-            if (overlayLayer == null)
-                throw new InvalidOperationException(
-                    "Unable to create IPopupImpl and no overlay layer is found for the target control");
+            if (!shouldUseOverlayLayer)
+            {
+                if (TopLevel.GetTopLevel(target) is { } topLevel && topLevel.PlatformImpl?.CreatePopup() is { } popupImpl)
+                {
+                    return new PopupRoot(topLevel, popupImpl, dependencyResolver);
+                }
+            }
 
+            if (PopupOverlayLayer.GetPopupOverlayLayer(target) is { } overlayLayer)
+            {
+                return new OverlayPopupHost(overlayLayer);
+            }
 
-            return new OverlayPopupHost(overlayLayer);
+            throw new InvalidOperationException(
+                "Unable to create IPopupImpl and no overlay layer is found for the target control");
         }
     }
 }

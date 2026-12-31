@@ -1,27 +1,29 @@
 ﻿using System;
-using System.Reactive.Linq;
-using System.Reactive.Subjects;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Threading.Tasks;
+using Avalonia.Reactive;
 
 namespace Avalonia.Data.Core.Plugins
 {
     /// <summary>
     /// Handles binding to <see cref="Task"/>s for the '^' stream binding operator.
     /// </summary>
-    public class TaskStreamPlugin : IStreamPlugin
+    [UnconditionalSuppressMessage("Trimming", "IL3050", Justification = TrimmingMessages.IgnoreNativeAotSupressWarningMessage)]
+    [RequiresUnreferencedCode(TrimmingMessages.StreamPluginRequiresUnreferencedCodeMessage)]
+    internal class TaskStreamPlugin : IStreamPlugin
     {
         /// <summary>
         /// Checks whether this plugin handles the specified value.
         /// </summary>
         /// <param name="reference">A weak reference to the value.</param>
         /// <returns>True if the plugin can handle the value; otherwise false.</returns>
-        public virtual bool Match(WeakReference<object> reference)
+        public virtual bool Match(WeakReference<object?> reference)
         {
-            reference.TryGetTarget(out object target);
+            reference.TryGetTarget(out var target);
 
             return target is Task;
-        } 
+        }
 
         /// <summary>
         /// Starts producing output based on the specified value.
@@ -30,9 +32,9 @@ namespace Avalonia.Data.Core.Plugins
         /// <returns>
         /// An observable that produces the output for the value.
         /// </returns>
-        public virtual IObservable<object> Start(WeakReference<object> reference)
+        public virtual IObservable<object?> Start(WeakReference<object?> reference)
         {
-            reference.TryGetTarget(out object target);
+            reference.TryGetTarget(out var target);
 
             if (target is Task task)
             {
@@ -46,7 +48,7 @@ namespace Avalonia.Data.Core.Plugins
                         case TaskStatus.Faulted:
                             return HandleCompleted(task);
                         default:
-                            var subject = new Subject<object>();
+                            var subject = new LightweightSubject<object?>();
                             task.ContinueWith(
                                     x => HandleCompleted(task).Subscribe(subject),
                                     TaskScheduler.FromCurrentSynchronizationContext())
@@ -56,13 +58,13 @@ namespace Avalonia.Data.Core.Plugins
                 }
             }
 
-            return Observable.Empty<object>();
+            return Observable.Empty<object?>();
         }
 
-        private IObservable<object> HandleCompleted(Task task)
+        private static IObservable<object?> HandleCompleted(Task task)
         {
-            var resultProperty = task.GetType().GetRuntimeProperty("Result");
-            
+            var resultProperty = GetTaskResult(task);
+
             if (resultProperty != null)
             {
                 switch (task.Status)
@@ -70,13 +72,21 @@ namespace Avalonia.Data.Core.Plugins
                     case TaskStatus.RanToCompletion:
                         return Observable.Return(resultProperty.GetValue(task));
                     case TaskStatus.Faulted:
-                        return Observable.Return(new BindingNotification(task.Exception, BindingErrorType.Error));
+                        return Observable.Return(new BindingNotification(task.Exception!, BindingErrorType.Error));
                     default:
                         throw new AvaloniaInternalException("HandleCompleted called for non-completed Task.");
                 }
             }
 
             return Observable.Empty<object>();
+
+            [DynamicDependency("Result", typeof(Task<>))]
+            [UnconditionalSuppressMessage("Trimming", "IL2070")]
+            [UnconditionalSuppressMessage("Trimming", "IL2075")]
+            PropertyInfo? GetTaskResult(Task obj)
+            {
+                return obj.GetType().GetProperty("Result");
+            }
         }
     }
 }

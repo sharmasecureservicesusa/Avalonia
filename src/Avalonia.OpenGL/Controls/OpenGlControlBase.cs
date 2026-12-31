@@ -1,241 +1,278 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Logging;
-using Avalonia.Media;
-using Avalonia.OpenGL.Imaging;
-using static Avalonia.OpenGL.GlConsts;
+using Avalonia.Rendering;
+using Avalonia.Rendering.Composition;
+using Avalonia.VisualTree;
+using System.ComponentModel;
 
 namespace Avalonia.OpenGL.Controls
 {
+    /// <summary>
+    /// Base class for controls that render using OpenGL.
+    /// Provides infrastructure for OpenGL context management, surface creation, and rendering lifecycle.
+    /// </summary>
+    /// <remarks>
+    /// <para>The control automatically manages OpenGL context creation, surface setup, and cleanup.</para>
+    /// <para>
+    /// <b>Important:</b> Any interaction with <see cref="GlInterface"/> should only happen within the 
+    /// <see cref="OnOpenGlInit"/>, <see cref="OnOpenGlDeinit"/>, or <see cref="OnOpenGlRender"/> method overrides.
+    /// </para>
+    /// <para>
+    /// Avalonia ensures proper OpenGL context synchronization and makes the context current only during these method calls.
+    /// Accessing OpenGL functions outside of these methods may result in undefined behavior, crashes, or rendering corruption.
+    /// </para>
+    /// </remarks>
     public abstract class OpenGlControlBase : Control
     {
-        private IGlContext _context;
-        private int _fb, _depthBuffer;
-        private OpenGlBitmap _bitmap;
-        private IOpenGlBitmapAttachment _attachment;
-        private PixelSize _depthBufferSize;
-        private bool _glFailed;
-        private bool _initialized;
-        protected GlVersion GlVersion { get; private set; }
-        public sealed override void Render(DrawingContext context)
-        {
-            if(!EnsureInitialized())
-                return;
-            
-            using (_context.MakeCurrent())
-            {
-                _context.GlInterface.BindFramebuffer(GL_FRAMEBUFFER, _fb);
-                EnsureTextureAttachment();
-                EnsureDepthBufferAttachment(_context.GlInterface);
-                if(!CheckFramebufferStatus(_context.GlInterface))
-                    return;
-                
-                OnOpenGlRender(_context.GlInterface, _fb);
-                _attachment.Present();
-            }
+        private CompositionSurfaceVisual? _visual;
+        private readonly Action _update;
+        private bool _updateQueued;
+        private Task<bool>? _initialization;
+        private OpenGlControlBaseResources? _resources;
+        private Compositor? _compositor;
+        private int _generation;
 
-            context.DrawImage(_bitmap, new Rect(_bitmap.Size), Bounds);
-            base.Render(context);
-        }
+        [MemberNotNullWhen(true, nameof(_resources))]
+        private bool IsInitializedSuccessfully => _initialization is { Status: TaskStatus.RanToCompletion, Result: true };
+
+        /// <summary>
+        /// Gets the OpenGL version information for the current context.
+        /// </summary>
+        protected GlVersion GlVersion => _resources?.Context.Version ?? default;
         
-        private void CheckError(GlInterface gl)
+        /// <summary>
+        /// Initializes a new instance of the <see cref="OpenGlControlBase"/> class.
+        /// </summary>
+        public OpenGlControlBase()
         {
-            int err;
-            while ((err = gl.GetError()) != GL_NO_ERROR)
-                Console.WriteLine(err);
+            _update = Update;
         }
 
-        void EnsureTextureAttachment()
+        private void DoCleanup()
         {
-            _context.GlInterface.BindFramebuffer(GL_FRAMEBUFFER, _fb);
-            if (_bitmap == null || _attachment == null || _bitmap.PixelSize != GetPixelSize())
+            _generation++;
+            if (IsInitializedSuccessfully)
             {
-                _attachment?.Dispose();
-                _attachment = null;
-                _bitmap?.Dispose();
-                _bitmap = null;
-                _bitmap = new OpenGlBitmap(GetPixelSize(), new Vector(96, 96));
-                _attachment = _bitmap.CreateFramebufferAttachment(_context);
-            }
-        }
-        
-        void EnsureDepthBufferAttachment(GlInterface gl)
-        {
-            var size = GetPixelSize();
-            if (size == _depthBufferSize && _depthBuffer != 0)
-                return;
-                    
-            gl.GetIntegerv(GL_RENDERBUFFER_BINDING, out var oldRenderBuffer);
-            if (_depthBuffer != 0) gl.DeleteRenderbuffers(1, new[] { _depthBuffer });
-
-            var oneArr = new int[1];
-            gl.GenRenderbuffers(1, oneArr);
-            _depthBuffer = oneArr[0];
-            gl.BindRenderbuffer(GL_RENDERBUFFER, _depthBuffer);
-            gl.RenderbufferStorage(GL_RENDERBUFFER,
-                GlVersion.Type == GlProfileType.OpenGLES ? GL_DEPTH_COMPONENT16 : GL_DEPTH_COMPONENT,
-                size.Width, size.Height);
-            gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, _depthBuffer);
-            gl.BindRenderbuffer(GL_RENDERBUFFER, oldRenderBuffer);
-        }
-
-        void DoCleanup()
-        {
-            if (_context != null)
-            {
-                using (_context.MakeCurrent())
+                try
                 {
-                    var gl = _context.GlInterface;
-                    gl.BindTexture(GL_TEXTURE_2D, 0);
-                    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
-                    gl.DeleteFramebuffers(1, new[] { _fb });
-                    gl.DeleteRenderbuffers(1, new[] { _depthBuffer });
-                    _attachment?.Dispose();
-                    _attachment = null;
-                    _bitmap?.Dispose();
-                    _bitmap = null;
-                    
-                    try
+                    using (_resources.Context.EnsureCurrent())
                     {
-                        if (_initialized)
-                        {
-                            _initialized = false;
-                            OnOpenGlDeinit(_context.GlInterface, _fb);
-                        }
-                    }
-                    finally
-                    {
-                        _context.Dispose();
-                        _context = null;
+                        OnOpenGlDeinit(_resources.Context.GlInterface);
                     }
                 }
+                catch(Exception e)
+                {
+                    Logger.TryGet(LogEventLevel.Error, "OpenGL")?.Log("OpenGlControlBase",
+                        "Unable to free user OpenGL resources: {exception}", e);
+                }
             }
+
+            ElementComposition.SetElementChildVisual(this, null);
+
+            _updateQueued = false;
+            _visual = null;
+            _resources?.DisposeAsync();
+            _resources = null;
+            _initialization = null;
         }
 
+        /// <inheritdoc/>
         protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
         {
             DoCleanup();
             base.OnDetachedFromVisualTree(e);
         }
 
-        private bool EnsureInitializedCore()
+        /// <inheritdoc/>
+        protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
         {
-            if (_context != null)
-                return true;
-            
-            if (_glFailed)
-                return false;
-            
-            var feature = AvaloniaLocator.Current.GetService<IPlatformOpenGlInterface>();
-            if (feature == null)
-                return false;
-            if (!feature.CanShareContexts)
+            base.OnAttachedToVisualTree(e);
+            _compositor = (this.GetPresentationSource()?.Renderer as IRendererWithCompositor)?.Compositor;
+            RequestNextFrameRendering();
+        }
+
+        /// <inheritdoc/>
+        protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+        {
+            if (_visual != null && change.Property == BoundsProperty)
             {
-                Logger.TryGet(LogEventLevel.Error, "OpenGL")?.Log("OpenGlControlBase",
-                    "Unable to initialize OpenGL: current platform does not support multithreaded context sharing");
-                return false;
-            }
-            try
-            {
-                _context = feature.CreateSharedContext();
-            }
-            catch (Exception e)
-            {
-                Logger.TryGet(LogEventLevel.Error, "OpenGL")?.Log("OpenGlControlBase",
-                    "Unable to initialize OpenGL: unable to create additional OpenGL context: {exception}", e);
-                return false;
+                _visual.Size = new Vector(Bounds.Width, Bounds.Height);
+                RequestNextFrameRendering();
             }
 
-            GlVersion = _context.Version;
-            try
+            base.OnPropertyChanged(change);
+        }
+
+        private void ContextLost()
+        {
+            _initialization = null;
+            _resources?.DisposeAsync();
+            _resources = null;
+            OnOpenGlLost();
+        }
+
+        [MemberNotNullWhen(true, nameof(_resources))]
+        private bool EnsureInitialized()
+        {
+            if (_initialization != null)
             {
-                _bitmap = new OpenGlBitmap(GetPixelSize(), new Vector(96, 96));
-                if (!_bitmap.SupportsContext(_context))
+                // Check if we've previously failed to initialize OpenGL on this platform
+                // or if we are still waiting for init to complete
+                if (!IsInitializedSuccessfully)
                 {
-                    Logger.TryGet(LogEventLevel.Error, "OpenGL")?.Log("OpenGlControlBase",
-                        "Unable to initialize OpenGL: unable to create OpenGlBitmap: OpenGL context is not compatible");
                     return false;
                 }
-            }
-            catch (Exception e)
-            {
-                _context.Dispose();
-                _context = null;
-                Logger.TryGet(LogEventLevel.Error, "OpenGL")?.Log("OpenGlControlBase",
-                    "Unable to initialize OpenGL: unable to create OpenGlBitmap: {exception}", e);
-                return false;
+
+                if (_resources.IsLost)
+                    ContextLost();
+                else 
+                    return true;
             }
 
-            using (_context.MakeCurrent())
+            _initialization = InitializeAsync();
+
+            async void ContinueOnInitialization()
             {
                 try
                 {
-                    _depthBufferSize = GetPixelSize();
-                    var gl = _context.GlInterface;
-                    var oneArr = new int[1];
-                    gl.GenFramebuffers(1, oneArr);
-                    _fb = oneArr[0];
-                    gl.BindFramebuffer(GL_FRAMEBUFFER, _fb);
-                    
-                    EnsureDepthBufferAttachment(gl);
-                    EnsureTextureAttachment();
-
-                    return CheckFramebufferStatus(gl);
+                    if (await _initialization)
+                    {
+                        RequestNextFrameRendering();
+                    }
                 }
-                catch(Exception e)
+                catch
                 {
-                    Logger.TryGet(LogEventLevel.Error, "OpenGL")?.Log("OpenGlControlBase",
-                        "Unable to initialize OpenGL FBO: {exception}", e);
-                    return false;
+                    //
                 }
             }
+            ContinueOnInitialization();
+            return false;
+
         }
 
-        private bool CheckFramebufferStatus(GlInterface gl)
+        
+        private void Update()
         {
-            var status = gl.CheckFramebufferStatus(GL_FRAMEBUFFER);
-            if (status != GL_FRAMEBUFFER_COMPLETE)
+            _updateQueued = false;
+            if (this.GetPresentationSource() is not { } source)
+                return;
+            if(!EnsureInitialized())
+                return;
+            using (_resources.BeginDraw(GetPixelSize(source)))
+                OnOpenGlRender(_resources.Context.GlInterface, _resources.Fbo);
+        }
+
+        private async Task<bool> InitializeAsync()
+        {
+            if (_compositor == null)
             {
-                int code;
-                while ((code = gl.GetError()) != 0)
-                    Logger.TryGet(LogEventLevel.Error, "OpenGL")?.Log("OpenGlControlBase",
-                        "Unable to initialize OpenGL FBO: {code}", code);
+                Logger.TryGet(LogEventLevel.Error, "OpenGL")?.Log("OpenGlControlBase",
+                    "Unable to obtain Compositor instance");
                 return false;
             }
 
+            var generation = _generation;
+            var context = await _compositor.TryCreateCompatibleGlContextAsync();
+            if (context == null)
+            {
+                Logger.TryGet(LogEventLevel.Error, "OpenGL")?.Log("OpenGlControlBase",
+                    "Unable to initialize OpenGL: current platform doesn't support OpenGL interop with the compositor");
+                return false;
+            }
+
+            if (generation != _generation)
+            {
+                // The control was detached while we were awaiting
+                await context.DisposeAsync();
+                return false;
+            }
+
+            var surface = _compositor.CreateDrawingSurface();
+            try
+            {
+                _resources = new OpenGlControlBaseResources(context, surface);
+            }
+            catch (Exception e)
+            {
+                Logger.TryGet(LogEventLevel.Error, "OpenGL")?.Log("OpenGlControlBase",
+                    "Unable to initialize OpenGL: {exception}", e);
+                surface.Dispose();
+                await context.DisposeAsync();
+                // The failure might be transient, allow the next invalidation to retry
+                DoCleanup();
+                return false;
+            }
+
+            _visual = _compositor.CreateSurfaceVisual();
+            _visual.Size = new Vector(Bounds.Width, Bounds.Height);
+            _visual.Surface = _resources.Surface;
+            ElementComposition.SetElementChildVisual(this, _visual);
+
+            using (_resources.Context.MakeCurrent())
+                OnOpenGlInit(_resources.Context.GlInterface);
+
             return true;
         }
 
-        private bool EnsureInitialized()
+        /// <inheritdoc cref="Visual.InvalidateVisual"/>
+        [Obsolete("Use RequestNextFrameRendering()"), EditorBrowsable(EditorBrowsableState.Never)]
+        // ReSharper disable once MemberCanBeProtected.Global
+        public new void InvalidateVisual() => RequestNextFrameRendering();
+
+        /// <summary>
+        /// Requests that the control be rendered on the next frame.
+        /// </summary>
+        public void RequestNextFrameRendering()
         {
-            if (_initialized)
-                return true;
-            _glFailed = !(_initialized = EnsureInitializedCore());
-            if (_glFailed)
-                return false;
-            using (_context.MakeCurrent())
-                OnOpenGlInit(_context.GlInterface, _fb);
-            return true;
+            if ((_initialization == null || IsInitializedSuccessfully) &&
+                !_updateQueued && _compositor != null)
+            {
+                _updateQueued = true;
+                _compositor.RequestCompositionUpdate(_update);
+            }
         }
-        
-        private PixelSize GetPixelSize()
+
+        private PixelSize GetPixelSize(IPresentationSource source)
         {
-            var scaling = VisualRoot.RenderScaling;
+            var scaling = source.RenderScaling;
             return new PixelSize(Math.Max(1, (int)(Bounds.Width * scaling)),
                 Math.Max(1, (int)(Bounds.Height * scaling)));
         }
 
-
-        protected virtual void OnOpenGlInit(GlInterface gl, int fb)
+        /// <summary>
+        /// Called when the OpenGL context is first created.
+        /// </summary>
+        /// <param name="gl">The interface for making OpenGL calls. Use <see cref="GlInterface.GetProcAddress"/> to access additional APIs not covered by <see cref="GlInterface"/>.</param>
+        protected virtual void OnOpenGlInit(GlInterface gl)
         {
             
         }
 
-        protected virtual void OnOpenGlDeinit(GlInterface gl, int fb)
+        /// <summary>
+        /// Called when the OpenGL context is being destroyed.
+        /// </summary>
+        /// <param name="gl">The OpenGL interface for making OpenGL calls. Use <see cref="GlInterface.GetProcAddress"/> to access additional APIs not covered by <see cref="GlInterface"/>.</param>
+        protected virtual void OnOpenGlDeinit(GlInterface gl)
         {
             
         }
-        
+
+        /// <summary>
+        /// Called when the OpenGL context is lost and cannot be recovered.
+        /// </summary>
+        protected virtual void OnOpenGlLost()
+        {
+            
+        }
+
+        /// <summary>
+        /// Called to render the OpenGL content for the current frame.
+        /// </summary>
+        /// <param name="gl">The OpenGL interface for making OpenGL calls. Use <see cref="GlInterface.GetProcAddress"/> to access additional APIs not covered by <see cref="GlInterface"/>.</param>
+        /// <param name="fb">The framebuffer ID to render into.</param>
         protected abstract void OnOpenGlRender(GlInterface gl, int fb);
     }
 }

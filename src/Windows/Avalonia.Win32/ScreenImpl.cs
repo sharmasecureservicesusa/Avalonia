@@ -1,74 +1,104 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Avalonia.Platform;
 using Avalonia.Win32.Interop;
+using Windows.Win32;
 using static Avalonia.Win32.Interop.UnmanagedMethods;
+using Win32Interop = Windows.Win32;
 
-namespace Avalonia.Win32
+namespace Avalonia.Win32;
+
+internal unsafe class ScreenImpl : ScreensBase<nint, WinScreen>
 {
-    public class ScreenImpl : IScreenImpl
+    protected override int GetScreenCount() => GetSystemMetrics(SystemMetric.SM_CMONITORS);
+
+    protected override IReadOnlyList<nint> GetAllScreenKeys()
     {
-        public int ScreenCount
+        return GetAllDisplayMonitorHandlers();
+    }
+
+    public static List<nint> GetAllDisplayMonitorHandlers()
+    {
+        var screens = new List<nint>();
+        var gcHandle = GCHandle.Alloc(screens);
+        try
         {
-            get => GetSystemMetrics(SystemMetric.SM_CMONITORS);
+            PInvoke.EnumDisplayMonitors(default, default(Win32Interop.Foundation.RECT*), EnumDisplayMonitorsCallback, (IntPtr)gcHandle);
+        }
+        finally
+        {
+            gcHandle.Free();
         }
 
-        private Screen[] _allScreens;
-        public IReadOnlyList<Screen> AllScreens
+        return screens;
+
+        static Win32Interop.Foundation.BOOL EnumDisplayMonitorsCallback(
+            Win32Interop.Graphics.Gdi.HMONITOR monitor,
+            Win32Interop.Graphics.Gdi.HDC hdcMonitor,
+            Win32Interop.Foundation.RECT* lprcMonitor,
+            Win32Interop.Foundation.LPARAM dwData)
         {
-            get
+            if (GCHandle.FromIntPtr(dwData).Target is List<nint> screens)
             {
-                if (_allScreens == null)
-                {
-                    int index = 0;
-                    Screen[] screens = new Screen[ScreenCount];
-                    EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero,
-                        (IntPtr monitor, IntPtr hdcMonitor, ref Rect lprcMonitor, IntPtr data) =>
-                        {
-                            MONITORINFO monitorInfo = MONITORINFO.Create();
-                            if (GetMonitorInfo(monitor, ref monitorInfo))
-                            {
-                                var dpi = 1.0;
-
-                                var shcore = LoadLibrary("shcore.dll");
-                                var method = GetProcAddress(shcore, nameof(GetDpiForMonitor));
-                                if (method != IntPtr.Zero)
-                                {
-                                    GetDpiForMonitor(monitor, MONITOR_DPI_TYPE.MDT_EFFECTIVE_DPI, out var x, out _);
-                                    dpi = (double)x;
-                                }
-                                else
-                                {
-                                    var hdc = GetDC(IntPtr.Zero);
-
-                                    double virtW = GetDeviceCaps(hdc, DEVICECAP.HORZRES);
-                                    double physW = GetDeviceCaps(hdc, DEVICECAP.DESKTOPHORZRES);
-
-                                    dpi = (96d * physW / virtW);
-
-                                    ReleaseDC(IntPtr.Zero, hdc);
-                                }
-
-                                RECT bounds = monitorInfo.rcMonitor;
-                                RECT workingArea = monitorInfo.rcWork;
-                                PixelRect avaloniaBounds = bounds.ToPixelRect();
-                                PixelRect avaloniaWorkArea = workingArea.ToPixelRect();
-                                screens[index] =
-                                    new WinScreen(dpi / 96.0d, avaloniaBounds, avaloniaWorkArea, monitorInfo.dwFlags == 1,
-                                        monitor);
-                                index++;
-                            }
-                            return true;
-                        }, IntPtr.Zero);
-                    _allScreens = screens;
-                }
-                return _allScreens;
+                screens.Add(monitor);
+                return true;
             }
+            return false;
+        }
+    }
+
+    protected override WinScreen CreateScreenFromKey(nint key) => new(key);
+    protected override void ScreenChanged(WinScreen screen) => screen.Refresh();
+
+    protected override Screen? ScreenFromTopLevelCore(ITopLevelImpl topLevel)
+    {
+        if (topLevel.Handle?.Handle is { } handle)
+        {
+            return ScreenFromHwnd(handle);
         }
 
-        public void InvalidateScreensCache()
+        return null;
+    }
+
+    protected override Screen? ScreenFromPointCore(PixelPoint point)
+    {
+        var monitor = MonitorFromPoint(new POINT
         {
-            _allScreens = null;
-        }
+            X = point.X,
+            Y = point.Y
+        }, UnmanagedMethods.MONITOR.MONITOR_DEFAULTTONULL);
+
+        return ScreenFromHMonitor(monitor);
+    }
+
+    protected override Screen? ScreenFromRectCore(PixelRect rect)
+    {
+        var r = new RECT
+        {
+            left = rect.X,
+            top = rect.Y,
+            right = rect.Right,
+            bottom = rect.Bottom
+        };
+        var monitor = MonitorFromRect(&r, MONITOR.MONITOR_DEFAULTTONULL);
+
+        return ScreenFromHMonitor(monitor);
+    }
+
+    public WinScreen? ScreenFromHMonitor(IntPtr hmonitor)
+    {
+        if (TryGetScreen(hmonitor, out var screen))
+            return screen;
+
+        return null;
+    }
+
+    public WinScreen? ScreenFromHwnd(IntPtr hwnd, MONITOR flags = MONITOR.MONITOR_DEFAULTTONULL)
+    {
+        var monitor = MonitorFromWindow(hwnd, flags);
+
+        return ScreenFromHMonitor(monitor);
     }
 }

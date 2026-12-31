@@ -6,21 +6,26 @@ using Avalonia.Input.TextInput;
 using Avalonia.Platform.Interop;
 using Avalonia.Threading;
 using static Avalonia.X11.XLib;
+
 namespace Avalonia.X11
 {
-    partial class X11Window
+    internal partial class X11Window
     {
-
-        class XimInputMethod : ITextInputMethodImpl, IX11InputMethodControl
+        private class XimInputMethod : ITextInputMethodImpl, IX11InputMethodControl
         {
             private readonly X11Window _parent;
-            private bool _controlActive, _windowActive, _imeActive;
+            private bool _windowActive, _imeActive;
             private Rect? _queuedCursorRect;
+            private TextInputMethodClient? _client;
 
             public XimInputMethod(X11Window parent)
             {
                 _parent = parent;
             }
+
+            public TextInputMethodClient? Client => _client;
+
+            public bool IsActive => _client != null;
             
             public void SetCursorRect(Rect rect)
             {
@@ -58,15 +63,15 @@ namespace Avalonia.X11
                 UpdateActive();
             }
 
-            public void SetActive(bool active)
+            public void SetClient(TextInputMethodClient? client)
             {
-                _controlActive = active;
+                _client = client;
                 UpdateActive();
             }
 
             private void UpdateActive()
             {
-                var active = _windowActive && _controlActive;
+                var active = _windowActive && IsActive;
                 if(_parent._xic == IntPtr.Zero)
                     return;
                 if (active != _imeActive)
@@ -87,7 +92,7 @@ namespace Avalonia.X11
                 // No-op
             }
             
-            public void SetOptions(TextInputOptionsQueryEventArgs options)
+            public void SetOptions(TextInputOptions options)
             {
                 // No-op
             }
@@ -112,8 +117,8 @@ namespace Avalonia.X11
             public ValueTask<bool> HandleEventAsync(RawKeyEventArgs args, int keyVal, int keyCode) =>
                 new ValueTask<bool>(false);
 
-            public event Action<string> Commit;
-            public event Action<X11InputMethodForwardedKey> ForwardKey;
+            public event Action<string> Commit { add { } remove { } }
+            public event Action<X11InputMethodForwardedKey> ForwardKey { add { } remove { } }
 
         }
         

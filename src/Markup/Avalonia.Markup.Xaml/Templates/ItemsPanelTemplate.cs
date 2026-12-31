@@ -4,14 +4,15 @@ using Avalonia.Styling;
 
 namespace Avalonia.Markup.Xaml.Templates
 {
-    public class ItemsPanelTemplate : ITemplate<IPanel>
+    [ControlTemplateScope]
+    public class ItemsPanelTemplate : ITemplate<Panel?>
     {
         [Content]
         [TemplateContent]
-        public object Content { get; set; }
+        public object? Content { get; set; }
 
-        public IPanel Build() => (IPanel)TemplateContent.Load(Content)?.Control;
+        public Panel? Build() => (Panel?)TemplateContent.Load(Content)?.Result;
 
-        object ITemplate.Build() => Build();
+        object? ITemplate.Build() => Build();
     }
 }

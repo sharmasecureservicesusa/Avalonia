@@ -1,13 +1,9 @@
 ﻿using System;
 using System.ComponentModel;
-using System.Linq;
-using System.Reactive.Disposables;
-using System.Reactive.Linq;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Platform;
-using JetBrains.Annotations;
 
 namespace Avalonia.Controls
 {
@@ -30,80 +26,98 @@ namespace Avalonia.Controls
         /// <summary>
         /// Defines the <see cref="Owner"/> property.
         /// </summary>
-        public static readonly DirectProperty<WindowBase, WindowBase> OwnerProperty =
-            AvaloniaProperty.RegisterDirect<WindowBase, WindowBase>(
-                nameof(Owner),
-                o => o.Owner,
-                (o, v) => o.Owner = v);
+        public static readonly DirectProperty<WindowBase, WindowBase?> OwnerProperty =
+            AvaloniaProperty.RegisterDirect<WindowBase, WindowBase?>(nameof(Owner), o => o.Owner);
 
         public static readonly StyledProperty<bool> TopmostProperty =
             AvaloniaProperty.Register<WindowBase, bool>(nameof(Topmost));
 
         private bool _hasExecutedInitialLayoutPass;
         private bool _isActive;
-        private bool _ignoreVisibilityChange;
-        private WindowBase _owner;
+        private int _ignoreVisibilityChanges;
+        private WindowBase? _owner;
+        
+        protected bool IgnoreVisibilityChanges => _ignoreVisibilityChanges > 0;
 
         static WindowBase()
         {
             IsVisibleProperty.OverrideDefaultValue<WindowBase>(false);
-            IsVisibleProperty.Changed.AddClassHandler<WindowBase>((x,e) => x.IsVisibleChanged(e));
-
-            
-            TopmostProperty.Changed.AddClassHandler<WindowBase>((w, e) => w.PlatformImpl?.SetTopmost((bool)e.NewValue));
         }
 
         public WindowBase(IWindowBaseImpl impl) : this(impl, AvaloniaLocator.Current)
         {
+            CreatePlatformImplBinding(TopmostProperty, topmost => PlatformImpl!.SetTopmost(topmost));
+            
+            FrameSize = impl.FrameSize;
         }
 
-        public WindowBase(IWindowBaseImpl impl, IAvaloniaDependencyResolver dependencyResolver) : base(impl, dependencyResolver)
+        public WindowBase(IWindowBaseImpl impl, IAvaloniaDependencyResolver? dependencyResolver) : base(impl, dependencyResolver)
         {
-            Screens = new Screens(PlatformImpl?.Screen);
             impl.Activated = HandleActivated;
             impl.Deactivated = HandleDeactivated;
             impl.PositionChanged = HandlePositionChanged;
         }
 
+        private protected IDisposable FreezeVisibilityChangeHandling()
+        {
+            return new IgnoreVisibilityChangesDisposable(this);
+        }
+
         /// <summary>
         /// Fired when the window is activated.
         /// </summary>
-        public event EventHandler Activated;
+        public event EventHandler? Activated;
 
         /// <summary>
         /// Fired when the window is deactivated.
         /// </summary>
-        public event EventHandler Deactivated;
+        public event EventHandler? Deactivated;
 
         /// <summary>
         /// Fired when the window position is changed.
         /// </summary>
-        public event EventHandler<PixelPointEventArgs> PositionChanged;
+        public event EventHandler<PixelPointEventArgs>? PositionChanged;
 
-        [CanBeNull]
-        public new IWindowBaseImpl PlatformImpl => (IWindowBaseImpl) base.PlatformImpl;
+        /// <summary>
+        /// Occurs when the window is resized.
+        /// </summary>
+        /// <remarks>
+        /// Although this event is similar to the <see cref="Control.SizeChanged"/> event, they are
+        /// conceptually different:
+        /// 
+        /// - <see cref="Resized"/> is a window-level event, fired when a resize notification arrives
+        ///   from the platform windowing subsystem. The event args contain details of the source of
+        ///   the resize event in the <see cref="WindowResizedEventArgs.Reason"/> property. This
+        ///   event is raised before layout has been run on the window's content.
+        /// - <see cref="Control.SizeChanged"/> is a layout-level event, fired when a layout pass
+        ///   completes on a control. <see cref="Control.SizeChanged"/> is present on all controls
+        ///   and is fired when the control's size changes for any reason, including a
+        ///   <see cref="Resized"/> event in the case of a Window.
+        /// </remarks>
+        public event EventHandler<WindowResizedEventArgs>? Resized;
+
+        public new IWindowBaseImpl? PlatformImpl => (IWindowBaseImpl?) base.PlatformImpl;
 
         /// <summary>
         /// Gets a value that indicates whether the window is active.
         /// </summary>
         public bool IsActive
         {
-            get { return _isActive; }
-            private set { SetAndRaise(IsActiveProperty, ref _isActive, value); }
+            get => _isActive;
+            private set => SetAndRaise(IsActiveProperty, ref _isActive, value);
         }
-        
-        public Screens Screens { get; private set; }
 
-        [Obsolete("No longer used. Always returns false.")]
-        protected bool AutoSizing => false;
+        /// <inheritdoc cref="TopLevel.Screens"/>
+        public new Screens Screens => base.Screens
+            ?? throw new InvalidOperationException("Windowing backend wasn't properly initialized.");
 
         /// <summary>
         /// Gets or sets the owner of the window.
         /// </summary>
-        public WindowBase Owner
+        public WindowBase? Owner
         {
-            get { return _owner; }
-            protected set { SetAndRaise(OwnerProperty, ref _owner, value); }
+            get => _owner;
+            protected set => SetAndRaise(OwnerProperty, ref _owner, value);
         }
 
         /// <summary>
@@ -111,10 +125,17 @@ namespace Avalonia.Controls
         /// </summary>
         public bool Topmost
         {
-            get { return GetValue(TopmostProperty); }
-            set { SetValue(TopmostProperty, value); }
+            get => GetValue(TopmostProperty);
+            set => SetValue(TopmostProperty, value);
         }
 
+        /// <summary>
+        /// Gets the scaling factor for Window positioning and sizing.
+        /// </summary>
+        public double DesktopScaling => DesktopScalingOverride ?? PlatformImpl?.DesktopScaling ?? 1;
+
+        private protected double? DesktopScalingOverride { get; set; }
+        
         /// <summary>
         /// Activates the window.
         /// </summary>
@@ -128,17 +149,11 @@ namespace Avalonia.Controls
         /// </summary>
         public virtual void Hide()
         {
-            _ignoreVisibilityChange = true;
-
-            try
+            using (FreezeVisibilityChangeHandling())
             {
-                Renderer?.Stop();
+                StopRendering();
                 PlatformImpl?.Hide();
                 IsVisible = false;
-            }
-            finally
-            {
-                _ignoreVisibilityChange = false;
             }
         }
 
@@ -147,11 +162,10 @@ namespace Avalonia.Controls
         /// </summary>
         public virtual void Show()
         {
-            _ignoreVisibilityChange = true;
-
-            try
+            using (FreezeVisibilityChangeHandling())
             {
                 EnsureInitialized();
+                ApplyStyling();
                 IsVisible = true;
 
                 if (!_hasExecutedInitialLayoutPass)
@@ -159,19 +173,13 @@ namespace Avalonia.Controls
                     LayoutManager.ExecuteInitialLayoutPass();
                     _hasExecutedInitialLayoutPass = true;
                 }
+
                 PlatformImpl?.Show(true, false);
-                Renderer?.Start();
+                StartRendering();
                 OnOpened(EventArgs.Empty);
-            }
-            finally
-            {
-                _ignoreVisibilityChange = false;
             }
         }
 
-
-        [Obsolete("No longer used. Has no effect.")]
-        protected IDisposable BeginAutoSizing() => Disposable.Empty;
 
         /// <summary>
         /// Ensures that the window is initialized.
@@ -186,35 +194,81 @@ namespace Avalonia.Controls
             }
         }
 
-        protected override void HandleClosed()
+        protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
         {
-            _ignoreVisibilityChange = true;
+            base.OnPropertyChanged(change);
 
-            try
+            if (change.Property == IsVisibleProperty)
             {
-                IsVisible = false;
-                base.HandleClosed();
-            }
-            finally
-            {
-                _ignoreVisibilityChange = false;
+                VisualRoot?.IsVisible = change.GetNewValue<bool>();
+                IsVisibleChanged(change);
             }
         }
 
-        [Obsolete("Use HandleResized(Size, PlatformResizeReason)")]
-        protected override void HandleResized(Size clientSize) => HandleResized(clientSize, PlatformResizeReason.Unspecified);
+        /// <inheritdoc/>
+        protected override void OnClosed(EventArgs e)
+        {
+            // Window must manually raise Loaded/Unloaded events as it is a visual root and
+            // does not raise OnAttachedToVisualTreeCore/OnDetachedFromVisualTreeCore events
+            OnUnloadedCore();
+
+            base.OnClosed(e);
+        }
+
+        /// <inheritdoc/>
+        protected override void OnOpened(EventArgs e)
+        {
+            FrameSize = PlatformImpl?.FrameSize;
+            
+            // Window must manually raise Loaded/Unloaded events as it is a visual root and
+            // does not raise OnAttachedToVisualTreeCore/OnDetachedFromVisualTreeCore events
+            ScheduleOnLoadedCore();
+
+            base.OnOpened(e);
+        }
+
+        /// <summary>
+        /// Raises the <see cref="Resized"/> event.
+        /// </summary>
+        /// <param name="e">An <see cref="EventArgs"/> that contains the event data.</param>
+        protected virtual void OnResized(WindowResizedEventArgs e) => Resized?.Invoke(this, e);
+
+        private protected override void HandleClosed()
+        {
+            using (FreezeVisibilityChangeHandling())
+            {
+                IsVisible = false;
+
+                if (IsActive)
+                    HandleDeactivated();
+                if (this is IFocusScope scope)
+                {
+                    ((FocusManager?)FocusManager)?.RemoveFocusRoot(scope);
+                }
+
+                base.HandleClosed();
+            }
+        }
 
         /// <summary>
         /// Handles a resize notification from <see cref="ITopLevelImpl.Resized"/>.
         /// </summary>
         /// <param name="clientSize">The new client size.</param>
         /// <param name="reason">The reason for the resize.</param>
-        protected override void HandleResized(Size clientSize, PlatformResizeReason reason)
+        internal override void HandleResized(Size clientSize, WindowResizeReason reason)
         {
+            FrameSize = PlatformImpl?.FrameSize;
+
+            var clientSizeChanged = ClientSize != clientSize;
+
             ClientSize = clientSize;
-            FrameSize = PlatformImpl.FrameSize;
-            LayoutManager.ExecuteLayoutPass();
-            Renderer?.Resized(clientSize);
+            OnResized(new WindowResizedEventArgs(clientSize, reason));
+
+            if (clientSizeChanged)
+            {
+                LayoutManager.ExecuteLayoutPass();
+                Renderer.Resized(clientSize);
+            }
         }
 
         /// <summary>
@@ -234,6 +288,8 @@ namespace Avalonia.Controls
 
             var constraint = LayoutHelper.ApplyLayoutConstraints(this, availableSize);
 
+            Avalonia.Styling.Container.GetQueryProvider(this)?.SetSize(constraint.Width, constraint.Height, Avalonia.Styling.Container.GetSizing(this));
+
             return MeasureOverride(constraint);
         }
 
@@ -249,8 +305,14 @@ namespace Avalonia.Controls
         protected override void ArrangeCore(Rect finalRect)
         {
             var constraint = ArrangeSetBounds(finalRect.Size);
+
+            // Setting the bounds may have resulted in a different size than requested, invalidating our measure:
+            // measure again so that the content isn't arranged with a size it wasn't measured with.
+            if (!IsMeasureValid)
+                Measure(PreviousMeasure ?? finalRect.Size);
+
             var arrangeSize = ArrangeOverride(constraint);
-            Bounds = new Rect(arrangeSize);
+            Bounds = new Rect(finalRect.Position, arrangeSize);
         }
 
         /// <summary>
@@ -258,7 +320,7 @@ namespace Avalonia.Controls
         /// </summary>
         /// <param name="size">The requested size of the window.</param>
         /// <returns>The actual size of the window.</returns>
-        protected virtual Size ArrangeSetBounds(Size size) => size;
+        private protected virtual Size ArrangeSetBounds(Size size) => size;
 
         /// <summary>
         /// Handles a window position change notification from 
@@ -275,16 +337,16 @@ namespace Avalonia.Controls
         /// </summary>
         private void HandleActivated()
         {
+            IsActive = true;
+
             Activated?.Invoke(this, EventArgs.Empty);
 
             var scope = this as IFocusScope;
 
             if (scope != null)
             {
-                FocusManager.Instance?.SetFocusScope(scope);
+                ((FocusManager?)FocusManager)?.SetFocusScope(scope);
             }
-
-            IsActive = true;
         }
 
         /// <summary>
@@ -297,11 +359,11 @@ namespace Avalonia.Controls
             Deactivated?.Invoke(this, EventArgs.Empty);
         }
 
-        private void IsVisibleChanged(AvaloniaPropertyChangedEventArgs e)
+        protected virtual void IsVisibleChanged(AvaloniaPropertyChangedEventArgs e)
         {
-            if (!_ignoreVisibilityChange)
+            if (_ignoreVisibilityChanges == 0)
             {
-                if ((bool)e.NewValue)
+                if ((bool)e.NewValue!)
                 {
                     Show();
                 }
@@ -309,6 +371,22 @@ namespace Avalonia.Controls
                 {
                     Hide();
                 }
+            }
+        }
+        
+        private readonly struct IgnoreVisibilityChangesDisposable : IDisposable
+        {
+            private readonly WindowBase _windowBase;
+
+            public IgnoreVisibilityChangesDisposable(WindowBase windowBase)
+            {
+                _windowBase = windowBase;
+                _windowBase._ignoreVisibilityChanges++;
+            }
+            
+            public void Dispose()
+            {
+                _windowBase._ignoreVisibilityChanges--;
             }
         }
     }

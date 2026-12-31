@@ -3,8 +3,7 @@ using System;
 namespace Avalonia.Data.Core
 {
     /// <summary>
-    /// Exception thrown when <see cref="ExpressionObserver"/> could not parse the provided
-    /// expression string.
+    /// Exception thrown when the provided binding expression string could not be parsed.
     /// </summary>
 #if !BUILDTASK
     public
@@ -17,7 +16,7 @@ namespace Avalonia.Data.Core
         /// <param name="column">The column position of the error.</param>
         /// <param name="message">The exception message.</param>
         /// <param name="innerException">The exception that caused the parsing failure.</param>
-        public ExpressionParseException(int column, string message, Exception innerException = null)
+        public ExpressionParseException(int column, string message, Exception? innerException = null)
             : base(message, innerException)
         {
             Column = column;

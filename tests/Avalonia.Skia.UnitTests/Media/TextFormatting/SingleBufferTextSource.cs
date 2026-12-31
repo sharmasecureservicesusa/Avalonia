@@ -1,32 +1,33 @@
 ﻿using System;
 using Avalonia.Media.TextFormatting;
-using Avalonia.Utilities;
 
 namespace Avalonia.Skia.UnitTests.Media.TextFormatting
 {
     internal class SingleBufferTextSource : ITextSource
     {
-        private readonly ReadOnlySlice<char> _text;
+        private readonly string _text;
         private readonly GenericTextRunProperties _defaultGenericPropertiesRunProperties;
+        private readonly bool _addEndOfParagraph;
 
-        public SingleBufferTextSource(string text, GenericTextRunProperties defaultProperties)
+        public SingleBufferTextSource(string text, GenericTextRunProperties defaultProperties, bool addEndOfParagraph = false)
         {
-            _text = text.AsMemory();
+            _text = text;
             _defaultGenericPropertiesRunProperties = defaultProperties;
+            _addEndOfParagraph = addEndOfParagraph;
         }
 
-        public TextRun GetTextRun(int textSourceIndex)
+        public TextRun? GetTextRun(int textSourceIndex)
         {
-            if (textSourceIndex > _text.Length)
+            if (textSourceIndex >= _text.Length)
             {
-                return null;
+                return _addEndOfParagraph ? new TextEndOfParagraph() : null;
             }
-            
-            var runText = _text.Skip(textSourceIndex);
-            
+
+            var runText = _text.AsMemory(textSourceIndex);
+
             if (runText.IsEmpty)
             {
-                return new TextEndOfParagraph();
+                return _addEndOfParagraph ? new TextEndOfParagraph() : null;
             }
 
             return new TextCharacters(runText, _defaultGenericPropertiesRunProperties);

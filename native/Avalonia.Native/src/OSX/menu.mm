@@ -1,7 +1,7 @@
 
+
 #include "common.h"
 #include "menu.h"
-#include "window.h"
 #include "KeyTransform.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <Carbon/Carbon.h> /* For kVK_ constants, and TIS functions. */
@@ -35,10 +35,10 @@
 
 @implementation AvnMenuItem
 {
-    AvnAppMenuItem* _item;
+    ComObjectWeakPtr<AvnAppMenuItem> _item;
 }
 
-- (id) initWithAvnAppMenuItem: (AvnAppMenuItem*)menuItem
+- (id) initWithAvnAppMenuItem: (const ComPtr<AvnAppMenuItem>&)menuItem
 {
     if(self != nil)
     {
@@ -61,28 +61,33 @@
     {
         return YES;
     }
+    auto item = _item.tryGet();
+    if(item == nullptr)
+        return NO;
     
-    return _item->EvaluateItemEnabled();
+    return item->EvaluateItemEnabled();
 }
 
 - (void)didSelectItem:(nullable id)sender
 {
-    _item->RaiseOnClicked();
+    auto item = _item.tryGet();
+    if(item == nullptr)
+        return;
+    item->RaiseOnClicked();
 }
 @end
 
 AvnAppMenuItem::AvnAppMenuItem(bool isSeparator)
 {
     _isCheckable = false;
-    _isSeparator = isSeparator;
-    
+
     if(isSeparator)
     {
         _native = [NSMenuItem separatorItem];
     }
     else
     {
-        _native = [[AvnMenuItem alloc] initWithAvnAppMenuItem: this];
+        _native = [[AvnMenuItem alloc] initWithAvnAppMenuItem: comself(this)];
     }
     
     _callback = nullptr;
@@ -93,31 +98,35 @@ NSMenuItem* AvnAppMenuItem::GetNative()
     return _native;
 }
 
-HRESULT AvnAppMenuItem::SetSubMenu (IAvnMenu* menu)
+HRESULT AvnAppMenuItem::SetSubMenu (const ComPtr<IAvnMenu>& menu)
 {
-    START_COM_CALL;
-    
     @autoreleasepool
     {
-        if(menu != nullptr)
+        auto avnMenu = menu.dynamicCast<AvnAppMenu>();
+        if(avnMenu != nullptr)
         {
-            auto nsMenu = dynamic_cast<AvnAppMenu*>(menu)->GetNative();
-            
-            [_native setSubmenu: nsMenu];
+            [_native setSubmenu: avnMenu->GetNative()];
+
+            // Parity with -[NSMenu setSubmenu:forItem:]: without submenuAction: a click is dispatched to
+            // didSelectItem: and dismisses the menu instead of opening the submenu.
+            [_native setTarget: nil];
+            [_native setAction: @selector(submenuAction:)];
         }
         else
         {
             [_native setSubmenu: nullptr];
+
+            // The item is reused, so put its own action back.
+            [_native setTarget: _native];
+            [_native setAction: @selector(didSelectItem:)];
         }
-        
+
         return S_OK;
     }
 }
 
 HRESULT AvnAppMenuItem::SetTitle (char* utf8String)
 {
-    START_COM_CALL;
-    
     @autoreleasepool
     {
         if (utf8String != nullptr)
@@ -129,11 +138,21 @@ HRESULT AvnAppMenuItem::SetTitle (char* utf8String)
     }
 }
 
+HRESULT AvnAppMenuItem::SetToolTip (char* utf8String)
+{
+    @autoreleasepool
+    {
+        if (utf8String != nullptr)
+        {
+            [_native setToolTip:[NSString stringWithUTF8String:(const char*)utf8String]];
+        }
+
+        return S_OK;
+    }
+}
 
 HRESULT AvnAppMenuItem::SetGesture (AvnKey key, AvnInputModifiers modifiers)
 {
-    START_COM_CALL;
-    
     @autoreleasepool
     {
         if(key != AvnKeyNone)
@@ -149,33 +168,16 @@ HRESULT AvnAppMenuItem::SetGesture (AvnKey key, AvnInputModifiers modifiers)
             if (modifiers & Windows)
                 flags |= NSEventModifierFlagCommand;
             
-            auto it = s_UnicodeKeyMap.find(key);
+            auto menuChar = MenuCharFromVirtualKey(key);
             
-            if(it != s_UnicodeKeyMap.end())
+            if (menuChar != 0)
             {
-                auto keyString= [NSString stringWithFormat:@"%C", (unsigned short)it->second];
+                auto keyString = [NSString stringWithCharacters:&menuChar length:1];
                 
                 [_native setKeyEquivalent: keyString];
                 [_native setKeyEquivalentModifierMask:flags];
                 
                 return S_OK;
-            }
-            else
-            {
-                auto it = s_AvnKeyMap.find(key); // check if a virtual key is mapped.
-                
-                if(it != s_AvnKeyMap.end())
-                {
-                    auto it1 = s_QwertyKeyMap.find(it->second); // convert virtual key to qwerty string.
-                    
-                    if(it1 != s_QwertyKeyMap.end())
-                    {
-                        [_native setKeyEquivalent: [NSString  stringWithUTF8String: it1->second]];
-                        [_native setKeyEquivalentModifierMask:flags];
-                        
-                        return S_OK;
-                    }
-                }
             }
         }
         
@@ -187,10 +189,8 @@ HRESULT AvnAppMenuItem::SetGesture (AvnKey key, AvnInputModifiers modifiers)
     }
 }
 
-HRESULT AvnAppMenuItem::SetAction (IAvnPredicateCallback* predicate, IAvnActionCallback* callback)
+HRESULT AvnAppMenuItem::SetAction (const ComPtr<IAvnPredicateCallback>& predicate, const ComPtr<IAvnActionCallback>& callback)
 {
-    START_COM_CALL;
-    
     @autoreleasepool
     {
         _predicate = predicate;
@@ -201,8 +201,6 @@ HRESULT AvnAppMenuItem::SetAction (IAvnPredicateCallback* predicate, IAvnActionC
 
 HRESULT AvnAppMenuItem::SetIsChecked (bool isChecked)
 {
-    START_COM_CALL;
-    
     @autoreleasepool
     {
         [_native setState:(isChecked && _isCheckable ? NSOnState : NSOffState)];
@@ -210,10 +208,17 @@ HRESULT AvnAppMenuItem::SetIsChecked (bool isChecked)
     }
 }
 
+HRESULT AvnAppMenuItem::SetIsVisible (bool isVisible)
+{
+    @autoreleasepool
+    {
+        [_native setHidden:!isVisible];
+        return S_OK;
+    }
+}
+
 HRESULT AvnAppMenuItem::SetToggleType(AvnMenuItemToggleType toggleType)
 {
-    START_COM_CALL;
-    
     @autoreleasepool
     {
         switch(toggleType)
@@ -243,8 +248,6 @@ HRESULT AvnAppMenuItem::SetToggleType(AvnMenuItemToggleType toggleType)
 
 HRESULT AvnAppMenuItem::SetIcon(void *data, size_t length)
 {
-    START_COM_CALL;
-    
     @autoreleasepool
     {
         if(data != nullptr)
@@ -255,10 +258,10 @@ HRESULT AvnAppMenuItem::SetIcon(void *data, size_t length)
             NSSize originalSize = [image size];
              
             NSSize size;
-            size.height = [[NSFont menuFontOfSize:0] pointSize] * 1.333333;
+            size.height = floor([[NSFont menuFontOfSize:0] pointSize] * 1.333333);
             
             auto scaleFactor = size.height / originalSize.height;
-            size.width = originalSize.width * scaleFactor;
+            size.width = floor(originalSize.width * scaleFactor);
             
             [image setSize: size];
             [_native setImage:image];
@@ -291,11 +294,11 @@ void AvnAppMenuItem::RaiseOnClicked()
     }
 }
 
-AvnAppMenu::AvnAppMenu(IAvnMenuEvents* events)
+AvnAppMenu::AvnAppMenu(const ComPtr<IAvnMenuEvents>& events)
 {
     _baseEvents = events;
-    id del = [[AvnMenuDelegate alloc] initWithParent: this];
-    _native = [[AvnMenu alloc] initWithDelegate: del];
+    _delegate = [[AvnMenuDelegate alloc] initWithParent: comself(this)];
+    _native = [[AvnMenu alloc] initWithDelegate: _delegate];
 }
 
 
@@ -329,10 +332,8 @@ void AvnAppMenu::RaiseClosed()
 }
 
 
-HRESULT AvnAppMenu::InsertItem(int index, IAvnMenuItem *item)
+HRESULT AvnAppMenu::InsertItem(int index, const ComPtr<IAvnMenuItem>& item)
 {
-    START_COM_CALL;
-    
     @autoreleasepool
     {
         if([_native hasGlobalMenuItem])
@@ -340,7 +341,7 @@ HRESULT AvnAppMenu::InsertItem(int index, IAvnMenuItem *item)
             index++;
         }
         
-        auto avnMenuItem = dynamic_cast<AvnAppMenuItem*>(item);
+        auto avnMenuItem = item.dynamicCast<AvnAppMenuItem>();
         
         if(avnMenuItem != nullptr)
         {
@@ -351,13 +352,11 @@ HRESULT AvnAppMenu::InsertItem(int index, IAvnMenuItem *item)
     }
 }
 
-HRESULT AvnAppMenu::RemoveItem (IAvnMenuItem* item)
+HRESULT AvnAppMenu::RemoveItem (const ComPtr<IAvnMenuItem>& item)
 {
-    START_COM_CALL;
-    
     @autoreleasepool
     {
-        auto avnMenuItem = dynamic_cast<AvnAppMenuItem*>(item);
+        auto avnMenuItem = item.dynamicCast<AvnAppMenuItem>();
         
         if(avnMenuItem != nullptr)
         {
@@ -370,8 +369,6 @@ HRESULT AvnAppMenu::RemoveItem (IAvnMenuItem* item)
 
 HRESULT AvnAppMenu::SetTitle (char* utf8String)
 {
-    START_COM_CALL;
-    
     @autoreleasepool
     {
         if (utf8String != nullptr)
@@ -385,8 +382,6 @@ HRESULT AvnAppMenu::SetTitle (char* utf8String)
 
 HRESULT AvnAppMenu::Clear()
 {
-    START_COM_CALL;
-    
     @autoreleasepool
     {
         [_native removeAllItems];
@@ -396,14 +391,15 @@ HRESULT AvnAppMenu::Clear()
 
 @implementation AvnMenuDelegate
 {
-    ComPtr<AvnAppMenu> _parent;
+    ComObjectWeakPtr<AvnAppMenu> _parent;
 }
-- (id) initWithParent:(AvnAppMenu *)parent
+- (id) initWithParent:(const ComPtr<AvnAppMenu>&)parent
 {
     self = [super init];
     _parent = parent;
     return self;
 }
+
 - (BOOL)menu:(NSMenu *)menu updateItem:(NSMenuItem *)item atIndex:(NSInteger)index shouldCancel:(BOOL)shouldCancel
 {
     if(shouldCancel)
@@ -418,56 +414,48 @@ HRESULT AvnAppMenu::Clear()
 
 - (void)menuNeedsUpdate:(NSMenu *)menu
 {
-    _parent->RaiseNeedsUpdate();
+    if(auto parent = _parent.tryGet())
+        parent->RaiseNeedsUpdate();
 }
 
 - (void)menuWillOpen:(NSMenu *)menu
 {
-    _parent->RaiseOpening();
+    if(auto parent = _parent.tryGet())
+        parent->RaiseOpening();
 }
 
 - (void)menuDidClose:(NSMenu *)menu
 {
-    _parent->RaiseClosed();
+    if(auto parent = _parent.tryGet())
+        parent->RaiseClosed();
 }
 
 @end
 
-extern IAvnMenu* CreateAppMenu(IAvnMenuEvents* cb)
+extern ComPtr<IAvnMenu> CreateAppMenu(const ComPtr<IAvnMenuEvents>& cb)
 {
-    @autoreleasepool
-    {
-        return new AvnAppMenu(cb);
-    }
+    return comnew<AvnAppMenu>(cb);
 }
 
-extern IAvnMenuItem* CreateAppMenuItem()
+extern ComPtr<IAvnMenuItem> CreateAppMenuItem()
 {
-    @autoreleasepool
-    {
-        return new AvnAppMenuItem(false);
-    }
+    return comnew<AvnAppMenuItem>(false);
 }
 
-extern IAvnMenuItem* CreateAppMenuItemSeparator()
+extern ComPtr<IAvnMenuItem> CreateAppMenuItemSeparator()
 {
-    @autoreleasepool
-    {
-        return new AvnAppMenuItem(true);
-    }
+    return comnew<AvnAppMenuItem>(true);
 }
 
-static IAvnMenu* s_appMenu = nullptr;
+static ComStaticPtr<AvnAppMenu> s_appMenu;
 static NSMenuItem* s_appMenuItem = nullptr;
 
-extern void SetAppMenu (NSString* appName, IAvnMenu* menu)
+extern void SetAppMenu(const ComPtr<IAvnMenu>& menu)
 {
-    s_appMenu = menu;
+    s_appMenu.set(menu.dynamicCast<AvnAppMenu>());
     
-    if(s_appMenu != nullptr)
+    if(s_appMenu)
     {
-        auto nativeMenu = dynamic_cast<AvnAppMenu*>(s_appMenu);
-        
         auto currentMenu = [s_appMenuItem menu];
         
         if (currentMenu != nullptr)
@@ -475,7 +463,7 @@ extern void SetAppMenu (NSString* appName, IAvnMenu* menu)
             [currentMenu removeItem:s_appMenuItem];
         }
         
-        s_appMenuItem = [nativeMenu->GetNative() itemAtIndex:0];
+        s_appMenuItem = [s_appMenu->GetNative() itemAtIndex:0];
         
         if (currentMenu == nullptr)
         {
@@ -490,53 +478,6 @@ extern void SetAppMenu (NSString* appName, IAvnMenu* menu)
         {
             [s_appMenuItem setSubmenu:[NSMenu new]];
         }
-        
-        auto appMenu  = [s_appMenuItem submenu];
-        
-        if(GetAutoGenerateDefaultAppMenuItems())
-        {
-            [appMenu addItem:[NSMenuItem separatorItem]];
-            
-            // Services item and menu
-            auto servicesItem = [[NSMenuItem alloc] init];
-            servicesItem.title = @"Services";
-            NSMenu *servicesMenu = [[NSMenu alloc] initWithTitle:@"Services"];
-            servicesItem.submenu = servicesMenu;
-            [NSApplication sharedApplication].servicesMenu = servicesMenu;
-            [appMenu addItem:servicesItem];
-            
-            [appMenu addItem:[NSMenuItem separatorItem]];
-            
-            // Hide Application
-            auto hideItem = [[NSMenuItem alloc] initWithTitle:[@"Hide " stringByAppendingString:appName] action:@selector(hide:) keyEquivalent:@"h"];
-            
-            [appMenu addItem:hideItem];
-            
-            // Hide Others
-            auto hideAllOthersItem = [[NSMenuItem alloc] initWithTitle:@"Hide Others"
-                                                           action:@selector(hideOtherApplications:)
-                                                    keyEquivalent:@"h"];
-            
-            hideAllOthersItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
-            [appMenu addItem:hideAllOthersItem];
-            
-            // Show All
-            auto showAllItem = [[NSMenuItem alloc] initWithTitle:@"Show All"
-                                                     action:@selector(unhideAllApplications:)
-                                              keyEquivalent:@""];
-            
-            [appMenu addItem:showAllItem];
-            
-            [appMenu addItem:[NSMenuItem separatorItem]];
-            
-            // Quit Application
-            auto quitItem = [[NSMenuItem alloc] init];
-            quitItem.title = [@"Quit " stringByAppendingString:appName];
-            quitItem.keyEquivalent = @"q";
-            quitItem.target = [AvnWindow class];
-            quitItem.action = @selector(closeAll);
-            [appMenu addItem:quitItem];
-        }
     }
     else
     {
@@ -544,7 +485,13 @@ extern void SetAppMenu (NSString* appName, IAvnMenu* menu)
     }
 }
 
-extern IAvnMenu* GetAppMenu ()
+extern void SetServicesMenu(const ComPtr<IAvnMenu>& menu)
+{
+    auto nativeMenu = menu.dynamicCast<AvnAppMenu>();
+    [NSApplication sharedApplication].servicesMenu = nativeMenu ? nativeMenu->GetNative() : nil;
+}
+
+extern ComPtr<AvnAppMenu> GetAppMenu()
 {
     return s_appMenu;
 }

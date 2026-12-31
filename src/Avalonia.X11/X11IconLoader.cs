@@ -1,25 +1,14 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
-using Avalonia.Controls.Platform.Surfaces;
-using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
-using Avalonia.Utilities;
-using Avalonia.Visuals.Media.Imaging;
-using static Avalonia.X11.XLib;
+
 namespace Avalonia.X11
 {
-    class X11IconLoader : IPlatformIconLoader
+    internal class X11IconLoader : IPlatformIconLoader
     {
-        private readonly X11Info _x11;
-
-        public X11IconLoader(X11Info x11)
-        {
-            _x11 = x11;
-        }
-        
-        IWindowIconImpl LoadIcon(Bitmap bitmap)
+        private static IWindowIconImpl LoadIcon(Bitmap bitmap)
         {
             var rv = new X11IconData(bitmap);
             bitmap.Dispose();
@@ -33,34 +22,36 @@ namespace Avalonia.X11
         public IWindowIconImpl LoadIcon(IBitmapImpl bitmap)
         {
             var ms = new MemoryStream();
-            bitmap.Save(ms);
+            bitmap.Save(ms, PngBitmapEncoderOptions.Default);
             ms.Position = 0;
             return LoadIcon(ms);
         }
     }
-    
-    unsafe class X11IconData : IWindowIconImpl, IFramebufferPlatformSurface
+
+    internal unsafe class X11IconData : IWindowIconImpl
     {
         private int _width;
         private int _height;
-        private uint[] _bdata;
+
         public UIntPtr[]  Data { get; }
         
         public X11IconData(Bitmap bitmap)
         {
             _width = Math.Min(bitmap.PixelSize.Width, 128);
             _height = Math.Min(bitmap.PixelSize.Height, 128);
-            _bdata = new uint[_width * _height];
-            fixed (void* ptr = _bdata)
+            var pixels = new uint[_width * _height];
+            var size = new PixelSize(_width, _height);
+
+            using (var rtb = new RenderTargetBitmap(size))
             {
-                var iptr = (int*)ptr;
-                iptr[0] = _width;
-                iptr[1] = _height;
+                using (var ctx = rtb.CreateDrawingContext(true)) 
+                    ctx.DrawImage(bitmap, new Rect(rtb.Size));
+                
+                fixed (void* pPixels = pixels)
+                    rtb.CopyPixels(new LockedFramebuffer((IntPtr)pPixels, size, _width * 4,
+                        new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul, null));
             }
-            using(var rt = AvaloniaLocator.Current.GetService<IPlatformRenderInterface>().CreateRenderTarget(new[]{this}))
-            using (var ctx = rt.CreateDrawingContext(null))
-                ctx.DrawBitmap(bitmap.PlatformImpl, 1, new Rect(bitmap.Size),
-                    new Rect(0, 0, _width, _height));
+            
             Data = new UIntPtr[_width * _height + 2];
             Data[0] = new UIntPtr((uint)_width);
             Data[1] = new UIntPtr((uint)_height);
@@ -68,10 +59,10 @@ namespace Avalonia.X11
             {
                 var r = y * _width;
                 for (var x = 0; x < _width; x++)
-                    Data[r + x] = new UIntPtr(_bdata[r + x]);
+                    Data[r + x + 2] = new UIntPtr(pixels[r + x]);
             }
 
-            _bdata = null;
+            pixels = null;
         }
 
         public void Save(Stream outputStream)
@@ -87,19 +78,11 @@ namespace Avalonia.X11
                         var r = y * _width;
                         var fbr = y * fb.RowBytes / 4;
                         for (var x = 0; x < _width; x++)
-                            fbp[fbr + x] = Data[r + x].ToUInt32();
+                            fbp[fbr + x] = Data[r + x + 2].ToUInt32();
                     }
                 }
-                wr.Save(outputStream);
+                wr.Save(outputStream, PngBitmapEncoderOptions.Default);
             }
-        }
-
-        public ILockedFramebuffer Lock()
-        {
-            var h = GCHandle.Alloc(_bdata, GCHandleType.Pinned);
-            return new LockedFramebuffer(h.AddrOfPinnedObject(), new PixelSize(_width, _height), _width * 4,
-                new Vector(96, 96), PixelFormat.Bgra8888,
-                () => h.Free());
         }
     }
 }

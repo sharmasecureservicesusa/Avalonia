@@ -1,83 +1,84 @@
-﻿using System;
-using System.Collections;
+using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Linq;
 using Avalonia.Controls.Primitives;
-using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Templates;
 using Avalonia.Data;
-using Avalonia.Markup.Data;
-using Avalonia.Platform;
 using Avalonia.Threading;
 using Avalonia.UnitTests;
-using Moq;
+using Avalonia.VisualTree;
 using Xunit;
 using System.Collections.ObjectModel;
-using System.Reactive.Linq;
+using System.ComponentModel;
 using System.Reactive.Subjects;
+using System.Runtime.CompilerServices;
+using Avalonia.Headless;
+using Avalonia.Harfbuzz;
+using Avalonia.Input;
+using Avalonia.Platform;
+using Moq;
 
 namespace Avalonia.Controls.UnitTests
 {
-    public class AutoCompleteBoxTests
+    public class AutoCompleteBoxTests : ScopedTestBase
     {
         [Fact]
         public void Search_Filters()
         {
-            Assert.True(GetFilter(AutoCompleteFilterMode.Contains)("am", "name"));
-            Assert.True(GetFilter(AutoCompleteFilterMode.Contains)("AME", "name"));
-            Assert.False(GetFilter(AutoCompleteFilterMode.Contains)("hello", "name"));
+            Assert.True(GetNotNullFilter(AutoCompleteFilterMode.Contains)("am", "name"));
+            Assert.True(GetNotNullFilter(AutoCompleteFilterMode.Contains)("AME", "name"));
+            Assert.False(GetNotNullFilter(AutoCompleteFilterMode.Contains)("hello", "name"));
 
-            Assert.True(GetFilter(AutoCompleteFilterMode.ContainsCaseSensitive)("na", "name"));
-            Assert.False(GetFilter(AutoCompleteFilterMode.ContainsCaseSensitive)("AME", "name"));
-            Assert.False(GetFilter(AutoCompleteFilterMode.ContainsCaseSensitive)("hello", "name"));
+            Assert.True(GetNotNullFilter(AutoCompleteFilterMode.ContainsCaseSensitive)("na", "name"));
+            Assert.False(GetNotNullFilter(AutoCompleteFilterMode.ContainsCaseSensitive)("AME", "name"));
+            Assert.False(GetNotNullFilter(AutoCompleteFilterMode.ContainsCaseSensitive)("hello", "name"));
 
             Assert.Null(GetFilter(AutoCompleteFilterMode.Custom));
             Assert.Null(GetFilter(AutoCompleteFilterMode.None));
 
-            Assert.True(GetFilter(AutoCompleteFilterMode.Equals)("na", "na"));
-            Assert.True(GetFilter(AutoCompleteFilterMode.Equals)("na", "NA"));
-            Assert.False(GetFilter(AutoCompleteFilterMode.Equals)("hello", "name"));
+            Assert.True(GetNotNullFilter(AutoCompleteFilterMode.Equals)("na", "na"));
+            Assert.True(GetNotNullFilter(AutoCompleteFilterMode.Equals)("na", "NA"));
+            Assert.False(GetNotNullFilter(AutoCompleteFilterMode.Equals)("hello", "name"));
 
-            Assert.True(GetFilter(AutoCompleteFilterMode.EqualsCaseSensitive)("na", "na"));
-            Assert.False(GetFilter(AutoCompleteFilterMode.EqualsCaseSensitive)("na", "NA"));
-            Assert.False(GetFilter(AutoCompleteFilterMode.EqualsCaseSensitive)("hello", "name"));
+            Assert.True(GetNotNullFilter(AutoCompleteFilterMode.EqualsCaseSensitive)("na", "na"));
+            Assert.False(GetNotNullFilter(AutoCompleteFilterMode.EqualsCaseSensitive)("na", "NA"));
+            Assert.False(GetNotNullFilter(AutoCompleteFilterMode.EqualsCaseSensitive)("hello", "name"));
 
-            Assert.True(GetFilter(AutoCompleteFilterMode.StartsWith)("na", "name"));
-            Assert.True(GetFilter(AutoCompleteFilterMode.StartsWith)("NAM", "name"));
-            Assert.False(GetFilter(AutoCompleteFilterMode.StartsWith)("hello", "name"));
+            Assert.True(GetNotNullFilter(AutoCompleteFilterMode.StartsWith)("na", "name"));
+            Assert.True(GetNotNullFilter(AutoCompleteFilterMode.StartsWith)("NAM", "name"));
+            Assert.False(GetNotNullFilter(AutoCompleteFilterMode.StartsWith)("hello", "name"));
 
-            Assert.True(GetFilter(AutoCompleteFilterMode.StartsWithCaseSensitive)("na", "name"));
-            Assert.False(GetFilter(AutoCompleteFilterMode.StartsWithCaseSensitive)("NAM", "name"));
-            Assert.False(GetFilter(AutoCompleteFilterMode.StartsWithCaseSensitive)("hello", "name"));
+            Assert.True(GetNotNullFilter(AutoCompleteFilterMode.StartsWithCaseSensitive)("na", "name"));
+            Assert.False(GetNotNullFilter(AutoCompleteFilterMode.StartsWithCaseSensitive)("NAM", "name"));
+            Assert.False(GetNotNullFilter(AutoCompleteFilterMode.StartsWithCaseSensitive)("hello", "name"));
         }
 
         [Fact]
         public void Ordinal_Search_Filters()
         {
-            Assert.True(GetFilter(AutoCompleteFilterMode.ContainsOrdinal)("am", "name"));
-            Assert.True(GetFilter(AutoCompleteFilterMode.ContainsOrdinal)("AME", "name"));
-            Assert.False(GetFilter(AutoCompleteFilterMode.ContainsOrdinal)("hello", "name"));
+            Assert.True(GetNotNullFilter(AutoCompleteFilterMode.ContainsOrdinal)("am", "name"));
+            Assert.True(GetNotNullFilter(AutoCompleteFilterMode.ContainsOrdinal)("AME", "name"));
+            Assert.False(GetNotNullFilter(AutoCompleteFilterMode.ContainsOrdinal)("hello", "name"));
 
-            Assert.True(GetFilter(AutoCompleteFilterMode.ContainsOrdinalCaseSensitive)("na", "name"));
-            Assert.False(GetFilter(AutoCompleteFilterMode.ContainsOrdinalCaseSensitive)("AME", "name"));
-            Assert.False(GetFilter(AutoCompleteFilterMode.ContainsOrdinalCaseSensitive)("hello", "name"));
+            Assert.True(GetNotNullFilter(AutoCompleteFilterMode.ContainsOrdinalCaseSensitive)("na", "name"));
+            Assert.False(GetNotNullFilter(AutoCompleteFilterMode.ContainsOrdinalCaseSensitive)("AME", "name"));
+            Assert.False(GetNotNullFilter(AutoCompleteFilterMode.ContainsOrdinalCaseSensitive)("hello", "name"));
 
-            Assert.True(GetFilter(AutoCompleteFilterMode.EqualsOrdinal)("na", "na"));
-            Assert.True(GetFilter(AutoCompleteFilterMode.EqualsOrdinal)("na", "NA"));
-            Assert.False(GetFilter(AutoCompleteFilterMode.EqualsOrdinal)("hello", "name"));
+            Assert.True(GetNotNullFilter(AutoCompleteFilterMode.EqualsOrdinal)("na", "na"));
+            Assert.True(GetNotNullFilter(AutoCompleteFilterMode.EqualsOrdinal)("na", "NA"));
+            Assert.False(GetNotNullFilter(AutoCompleteFilterMode.EqualsOrdinal)("hello", "name"));
 
-            Assert.True(GetFilter(AutoCompleteFilterMode.EqualsOrdinalCaseSensitive)("na", "na"));
-            Assert.False(GetFilter(AutoCompleteFilterMode.EqualsOrdinalCaseSensitive)("na", "NA"));
-            Assert.False(GetFilter(AutoCompleteFilterMode.EqualsOrdinalCaseSensitive)("hello", "name"));
+            Assert.True(GetNotNullFilter(AutoCompleteFilterMode.EqualsOrdinalCaseSensitive)("na", "na"));
+            Assert.False(GetNotNullFilter(AutoCompleteFilterMode.EqualsOrdinalCaseSensitive)("na", "NA"));
+            Assert.False(GetNotNullFilter(AutoCompleteFilterMode.EqualsOrdinalCaseSensitive)("hello", "name"));
 
-            Assert.True(GetFilter(AutoCompleteFilterMode.StartsWithOrdinal)("na", "name"));
-            Assert.True(GetFilter(AutoCompleteFilterMode.StartsWithOrdinal)("NAM", "name"));
-            Assert.False(GetFilter(AutoCompleteFilterMode.StartsWithOrdinal)("hello", "name"));
+            Assert.True(GetNotNullFilter(AutoCompleteFilterMode.StartsWithOrdinal)("na", "name"));
+            Assert.True(GetNotNullFilter(AutoCompleteFilterMode.StartsWithOrdinal)("NAM", "name"));
+            Assert.False(GetNotNullFilter(AutoCompleteFilterMode.StartsWithOrdinal)("hello", "name"));
 
-            Assert.True(GetFilter(AutoCompleteFilterMode.StartsWithOrdinalCaseSensitive)("na", "name"));
-            Assert.False(GetFilter(AutoCompleteFilterMode.StartsWithOrdinalCaseSensitive)("NAM", "name"));
-            Assert.False(GetFilter(AutoCompleteFilterMode.StartsWithOrdinalCaseSensitive)("hello", "name"));
+            Assert.True(GetNotNullFilter(AutoCompleteFilterMode.StartsWithOrdinalCaseSensitive)("na", "name"));
+            Assert.False(GetNotNullFilter(AutoCompleteFilterMode.StartsWithOrdinalCaseSensitive)("NAM", "name"));
+            Assert.False(GetNotNullFilter(AutoCompleteFilterMode.StartsWithOrdinalCaseSensitive)("hello", "name"));
         }
 
         [Fact]
@@ -89,7 +90,7 @@ namespace Avalonia.Controls.UnitTests
                 bool closeEvent = false;
                 control.DropDownOpened += (s, e) => openEvent = true;
                 control.DropDownClosed += (s, e) => closeEvent = true;
-                control.Items = CreateSimpleStringArray();
+                control.ItemsSource = CreateSimpleStringArray();
 
                 textbox.Text = "a";
                 Dispatcher.UIThread.RunJobs();
@@ -258,13 +259,13 @@ namespace Avalonia.Controls.UnitTests
                 control.FilterMode = AutoCompleteFilterMode.None;
                 control.Populating += (s, e) =>
                 {
-                    control.Items = new string[] { custom };
+                    control.ItemsSource = new string[] { custom };
                     Assert.Equal(search, e.Parameter);
                 };
                 control.Populated += (s, e) =>
                 {
                     populated = true;
-                    ReadOnlyCollection<object> collection = e.Data as ReadOnlyCollection<object>;
+                    var collection = e.Data as ReadOnlyCollection<object>;
                     populatedOk = collection != null && collection.Count == 1;
                 };
 
@@ -331,14 +332,10 @@ namespace Avalonia.Controls.UnitTests
             RunTest((control, textbox) =>
             {
                 control.FilterMode = AutoCompleteFilterMode.Custom;
-                control.ItemFilter = (search, item) =>
-                {
-                    string s = item as string;
-                    return s == null ? false : true;
-                };
+                control.ItemFilter = (_, item) => item is string;
 
                 // Just set to null briefly to exercise that code path
-                AutoCompleteFilterPredicate<object> filter = control.ItemFilter;
+                var filter = control.ItemFilter;
                 Assert.NotNull(filter);
                 control.ItemFilter = null;
                 Assert.Null(control.ItemFilter);
@@ -374,13 +371,15 @@ namespace Avalonia.Controls.UnitTests
                 Assert.Equal(textbox.Text, control.Text);
             });
         }
-        
+
         [Fact]
         public void Custom_TextSelector()
         {
             RunTest((control, textbox) =>
             {
-                object selectedItem = control.Items.Cast<object>().First();
+                Assert.NotNull(control.ItemsSource);
+
+                object selectedItem = control.ItemsSource.Cast<object>().First();
                 string input = "42";
 
                 control.TextSelector = (text, item) => text + item;
@@ -391,13 +390,15 @@ namespace Avalonia.Controls.UnitTests
                 Assert.Equal(control.Text, control.TextSelector(input, selectedItem.ToString()));
             });
         }
-        
+
         [Fact]
         public void Custom_ItemSelector()
         {
             RunTest((control, textbox) =>
             {
-                object selectedItem = control.Items.Cast<object>().First();
+                Assert.NotNull(control.ItemsSource);
+
+                object selectedItem = control.ItemsSource.Cast<object>().First();
                 string input = "42";
 
                 control.ItemSelector = (text, item) => text + item;
@@ -408,7 +409,7 @@ namespace Avalonia.Controls.UnitTests
                 Assert.Equal(control.Text, control.ItemSelector(input, selectedItem));
             });
         }
-        
+
         [Fact]
         public void Text_Validation()
         {
@@ -419,11 +420,33 @@ namespace Avalonia.Controls.UnitTests
                 control.Bind(AutoCompleteBox.TextProperty, textObservable);
                 Dispatcher.UIThread.RunJobs();
 
-                Assert.Equal(DataValidationErrors.GetHasErrors(control), true);
-                Assert.Equal(DataValidationErrors.GetErrors(control).SequenceEqual(new[] { exception }), true);
+                Assert.True(DataValidationErrors.GetHasErrors(control));
+                Assert.Equal([exception], DataValidationErrors.GetErrors(control));
             });
         }
-        
+
+        [Fact]
+        public void Text_Validation_TextBox_Errors_Binding()
+        {
+            RunTest((control, textbox) =>
+            {
+                // simulate the TemplateBinding that would be used within the AutoCompleteBox control theme for the inner PART_TextBox
+                //      DataValidationErrors.Errors="{TemplateBinding (DataValidationErrors.Errors)}"
+                textbox.Bind(DataValidationErrors.ErrorsProperty, control.GetBindingObservable(DataValidationErrors.ErrorsProperty));
+
+                var exception = new InvalidCastException("failed validation");
+                var textObservable = new BehaviorSubject<BindingNotification>(new BindingNotification(exception, BindingErrorType.DataValidationError));
+                control.Bind(AutoCompleteBox.TextProperty, textObservable);
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.True(DataValidationErrors.GetHasErrors(control));
+                Assert.Equal([exception], DataValidationErrors.GetErrors(control));
+
+                Assert.True(DataValidationErrors.GetHasErrors(textbox));
+                Assert.Equal([exception], DataValidationErrors.GetErrors(textbox));
+            });
+        }
+
         [Fact]
         public void SelectedItem_Validation()
         {
@@ -434,28 +457,192 @@ namespace Avalonia.Controls.UnitTests
                 control.Bind(AutoCompleteBox.SelectedItemProperty, itemObservable);
                 Dispatcher.UIThread.RunJobs();
 
-                Assert.Equal(DataValidationErrors.GetHasErrors(control), true);
-                Assert.Equal(DataValidationErrors.GetErrors(control).SequenceEqual(new[] { exception }), true);
+                Assert.True(DataValidationErrors.GetHasErrors(control));
+                Assert.Equal([exception], DataValidationErrors.GetErrors(control));
             });
         }
 
+        [Fact]
+        public void Explicit_Dropdown_Open_Request_MinimumPrefixLength_0()
+        {
+            RunTest((control, textbox) =>
+            {
+                control.Text = "";
+                control.MinimumPrefixLength = 0;
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.False(control.IsDropDownOpen);
+
+                control.RaiseEvent(new KeyEventArgs
+                {
+                    RoutedEvent = InputElement.KeyDownEvent,
+                    Key = Key.Down
+                });
+
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.True(control.IsDropDownOpen);
+            });
+        }
+
+        [Fact]
+        public void CaretIndex_Changes()
+        {
+            string text = "Sample text";
+            string expectedText = "Saple text";
+            RunTest((control, textbox) =>
+            {
+                control.Text = text;
+                control.Measure(Size.Infinity);
+                Dispatcher.UIThread.RunJobs();
+
+                textbox.RaiseEvent(new KeyEventArgs
+                {
+                    RoutedEvent = InputElement.KeyDownEvent,
+                    Key = Key.Right
+                });
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.Equal(1, control.CaretIndex);
+                Assert.Equal(textbox.CaretIndex, control.CaretIndex);
+
+                control.CaretIndex = 3;
+
+                Assert.Equal(3, control.CaretIndex);
+                Assert.Equal(textbox.CaretIndex, control.CaretIndex);
+
+                textbox.RaiseEvent(new KeyEventArgs
+                {
+                    RoutedEvent = InputElement.KeyDownEvent,
+                    Key = Key.Back
+                });
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.Equal(2, control.CaretIndex);
+                Assert.Equal(textbox.CaretIndex, control.CaretIndex);
+                Assert.True(control.Text == expectedText && textbox.Text == expectedText);
+            });
+        }
+
+        [Fact]
+        public void Attempting_To_Open_Without_Items_Does_Not_Prevent_Future_Opening_With_Items()
+        {
+            RunTest((control, textbox) =>
+            {
+                // Allow the drop down to open without anything entered.
+                control.MinimumPrefixLength = 0;
+
+                // Clear the items.
+                var source = control.ItemsSource;
+                control.ItemsSource = null;
+                control.IsDropDownOpen = true;
+
+                // DropDown was not actually opened because there are no items.
+                Assert.False(control.IsDropDownOpen);
+
+                // Set the items and try to open the drop down again.
+                control.ItemsSource = source;
+                control.IsDropDownOpen = true;
+
+                // DropDown can now be opened.
+                Assert.True(control.IsDropDownOpen);
+            });
+        }
+
+        [Fact]
+        public void Opening_Context_Menu_Does_not_Lose_Selection()
+        {
+            using (UnitTestApplication.Start(FocusServices))
+            {
+                var target1 = CreateControl();
+                target1.ContextMenu = new TestContextMenu();
+                var textBox1 = GetTextBox(target1);
+                textBox1.Text = "1234";
+
+                var target2 = CreateControl();
+                var textBox2 = GetTextBox(target2);
+                textBox2.Text = "5678";
+
+                var sp = new StackPanel();
+                sp.Children.Add(target1);
+                sp.Children.Add(target2);
+
+                target1.ApplyTemplate();
+                target2.ApplyTemplate();
+
+                var root = new TestRoot() { Child = sp };
+
+                textBox1.SelectionStart = 0;
+                textBox1.SelectionEnd = 3;
+
+                target1.Focus();
+                Assert.False(target2.IsFocused);
+                Assert.True(target1.IsFocused);
+
+                target2.Focus();
+
+                Assert.Equal("123", textBox1.SelectedText);
+            }
+        }
+
+        [Fact]
+        public void Losing_Focus_Closes_DropDown()
+        {
+            using var app = UnitTestApplication.Start(FocusServices);
+
+            var target1 = CreateControl();
+            target1.ItemsSource = CreateSimpleStringArray();
+            var textBox1 = GetTextBox(target1);
+
+            var target2 = CreateControl();
+
+            target1.ApplyTemplate();
+            target2.ApplyTemplate();
+
+            _ = new TestRoot
+            {
+                Child = new StackPanel
+                {
+                    Children = { target1, target2 }
+                }
+            };
+
+            target1.Focus();
+            textBox1.Text = "a";
+            Dispatcher.UIThread.RunJobs(null, TestContext.Current.CancellationToken);
+            Assert.True(target1.IsDropDownOpen);
+
+            target2.Focus();
+            Dispatcher.UIThread.RunJobs(null, TestContext.Current.CancellationToken);
+
+            Assert.False(target1.IsFocused);
+            Assert.False(target1.IsDropDownOpen);
+        }
+
         /// <summary>
-        /// Retrieves a defined predicate filter through a new AutoCompleteBox 
+        /// Retrieves a defined predicate filter through a new AutoCompleteBox
         /// control instance.
         /// </summary>
         /// <param name="mode">The FilterMode of interest.</param>
         /// <returns>Returns the predicate instance.</returns>
-        private static AutoCompleteFilterPredicate<string> GetFilter(AutoCompleteFilterMode mode)
+        private static AutoCompleteFilterPredicate<string?>? GetFilter(AutoCompleteFilterMode mode)
         {
             return new AutoCompleteBox { FilterMode = mode }
                 .TextFilter;
+        }
+
+        private static AutoCompleteFilterPredicate<string?> GetNotNullFilter(AutoCompleteFilterMode mode)
+        {
+            var filter = GetFilter(mode);
+            Assert.NotNull(filter);
+            return filter;
         }
 
         /// <summary>
         /// Creates a large list of strings for AutoCompleteBox testing.
         /// </summary>
         /// <returns>Returns a new List of string values.</returns>
-        private IList<string> CreateSimpleStringArray()
+        private static IList<string> CreateSimpleStringArray()
         {
             return new List<string>
             {
@@ -1053,14 +1240,51 @@ namespace Avalonia.Controls.UnitTests
             using (UnitTestApplication.Start(Services))
             {
                 AutoCompleteBox control = CreateControl();
-                control.Items = CreateSimpleStringArray();
+                control.ItemsSource = CreateSimpleStringArray();
                 TextBox textBox = GetTextBox(control);
                 var window = new Window {Content = control};
+                window.ApplyStyling();
                 window.ApplyTemplate();
-                window.Presenter.ApplyTemplate();
+                window.Presenter!.ApplyTemplate();
                 Dispatcher.UIThread.RunJobs();
                 test.Invoke(control, textBox);
             }
+        }
+
+        [Fact]
+        public void Focus_Moving_Into_The_DropDown_Should_Not_Close_It()
+        {
+            using var app = UnitTestApplication.Start(TestServices.FocusableWindow);
+
+            var box = new AutoCompleteBox
+            {
+                ItemsSource = new[] { "apple", "apricot", "banana" },
+                FilterMode = AutoCompleteFilterMode.StartsWith,
+                Width = 200
+            };
+
+            var window = new Window { Content = box };
+            window.Show();
+            window.LayoutManager.ExecuteInitialLayoutPass();
+
+            box.Focus();
+            var textBox = box.GetVisualDescendants().OfType<TextBox>().First(t => t.Name == "PART_TextBox");
+            textBox.Text = "ap";
+            Dispatcher.UIThread.RunJobs(null, TestContext.Current.CancellationToken);
+
+            Assert.True(box.IsDropDownOpen, "the drop-down did not open");
+
+            var popup = box.GetVisualDescendants().OfType<Popup>().First();
+            var item = popup.Child!.GetSelfAndVisualDescendants().OfType<ListBoxItem>().First();
+
+            box.RaiseEvent(new FocusChangedEventArgs(InputElement.LostFocusEvent)
+            {
+                Source = box,
+                NewFocusedElement = item
+            });
+            Dispatcher.UIThread.RunJobs(null, TestContext.Current.CancellationToken);
+
+            Assert.True(box.IsDropDownOpen, "focus moving into the drop-down closed it");
         }
 
         private static TestServices Services => TestServices.StyledWindow;
@@ -1071,18 +1295,18 @@ namespace Avalonia.Controls.UnitTests
 
         private AutoCompleteBox CreateControl()
         {
-            var datePicker =
+            var autoCompleteBox =
                 new AutoCompleteBox
                 {
                     Template = CreateTemplate()
                 };
 
-            datePicker.ApplyTemplate();
-            return datePicker;
+            autoCompleteBox.ApplyTemplate();
+            return autoCompleteBox;
         }
         private TextBox GetTextBox(AutoCompleteBox control)
         {
-            return control.GetTemplateChildren()
+            return control.GetTemplateDescendants()
                           .OfType<TextBox>()
                           .First();
         }
@@ -1093,7 +1317,8 @@ namespace Avalonia.Controls.UnitTests
                 var textBox =
                     new TextBox
                     {
-                        Name = "PART_TextBox"
+                        Name = "PART_TextBox",
+                        [!!TextBox.CaretIndexProperty] = control[!!AutoCompleteBox.CaretIndexProperty]
                     }.RegisterInNameScope(scope);
                 var listbox =
                     new ListBox
@@ -1114,6 +1339,131 @@ namespace Avalonia.Controls.UnitTests
 
                 return panel;
             });
+        }
+
+        private static TestServices FocusServices => TestServices.MockThreadingInterface.With(
+            keyboardDevice: () => new KeyboardDevice(),
+            keyboardNavigation: () => new KeyboardNavigationHandler(),
+            inputManager: new InputManager(),
+            standardCursorFactory: Mock.Of<ICursorFactory>(),
+            textShaperImpl: new HarfBuzzTextShaper(),
+            fontManagerImpl: new HeadlessFontManagerStub());
+
+        private class TestContextMenu : ContextMenu
+        {
+            public TestContextMenu()
+            {
+                IsOpen = true;
+            }
+        }
+
+        [Fact]
+        public void PlaceholderForeground_Can_Be_Set()
+        {
+            using (UnitTestApplication.Start(TestServices.StyledWindow))
+            {
+                var control = CreateControl();
+                control.PlaceholderText = "Search...";
+                control.PlaceholderForeground = Media.Brushes.Green;
+
+                Assert.Equal(Media.Brushes.Green, control.PlaceholderForeground);
+            }
+        }
+
+        [Fact]
+        public void Bound_Text_Will_Update_Always()
+        {
+            using (UnitTestApplication.Start(TestServices.StyledWindow))
+            {
+                var viewModel = new AutoCompleteBoxViewModel();
+
+                var control = CreateControl();
+
+                // Setup the binding
+                control[!AutoCompleteBox.TextProperty] = CompiledBinding.Create<AutoCompleteBoxViewModel, string?>
+                    (vm => vm.TextValue, viewModel, mode: BindingMode.TwoWay);
+
+                // Ensure the bound text matches "foo"
+                Assert.Equal("foo", control.Text);
+
+                // Change the view model value several times and ensure the bound text is updated
+                for (var i = 0; i < 10; i++)
+                {
+                    viewModel.UpdateTextValueTwice();
+                    Dispatcher.UIThread.RunJobs(null, TestContext.Current.CancellationToken);
+                    Assert.Equal("bar", control.Text);
+                }
+            }
+        }
+
+        [Fact]
+        public void Bound_Text_Will_Update_From_Bar_To_Bar_Via_Foo()
+        {
+            using (UnitTestApplication.Start(TestServices.StyledWindow))
+            {
+                var viewModel = new AutoCompleteBoxViewModel();
+                viewModel.TextValue = "bar";
+
+                var control = CreateControl();
+                control.ApplyTemplate(); 
+
+                // Setup the binding
+                control[!AutoCompleteBox.TextProperty] = CompiledBinding.Create<AutoCompleteBoxViewModel, string?>
+                    (vm => vm.TextValue, viewModel, mode: BindingMode.TwoWay);
+
+                Assert.Equal("bar", control.Text);
+
+                int textChangedCount = 0;
+                control.TextChanged += (s, e) => textChangedCount++;
+
+                // Change the view model value "bar" -> "foo" -> "bar"
+                viewModel.UpdateTextValueTwice();
+
+                // Programmatic TextProperty updates should synchronously raise TextChanged, and
+                // OnTextBoxTextChanged is suppressed for the corresponding TextBox.Text updates.
+                Assert.Equal("bar", control.Text);
+                Assert.Equal(2, textChangedCount);
+
+                Dispatcher.UIThread.RunJobs(null, TestContext.Current.CancellationToken);
+
+                Assert.Equal("bar", control.Text);
+                Assert.Equal(2, textChangedCount);
+            }
+        }
+    }
+
+    public class AutoCompleteBoxViewModel : INotifyPropertyChanged
+    {
+        public AutoCompleteBoxViewModel()
+        {
+            TextValue = "foo";
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        public string? TextValue
+        {
+            get;
+            set => SetField(ref field, value);
+        }
+
+        public void UpdateTextValueTwice()
+        {
+            TextValue = "foo";
+            TextValue = "bar";
+        }
+
+        protected virtual void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        }
+
+        protected bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
+        {
+            if (EqualityComparer<T>.Default.Equals(field, value)) return false;
+            field = value;
+            OnPropertyChanged(propertyName);
+            return true;
         }
     }
 }

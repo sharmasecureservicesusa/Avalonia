@@ -1,145 +1,165 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia.Controls.Platform;
+using Avalonia.Metadata;
 using Avalonia.Platform;
+using Avalonia.Utilities;
 
-namespace Avalonia.Threading
+namespace Avalonia.Threading;
+
+/// <summary>
+/// Provides services for managing work items on a thread.
+/// </summary>
+public partial class Dispatcher : IDispatcher
 {
-    /// <summary>
-    /// Provides services for managing work items on a thread.
-    /// </summary>
-    /// <remarks>
-    /// In Avalonia, there is usually only a single <see cref="Dispatcher"/> in the application -
-    /// the one for the UI thread, retrieved via the <see cref="UIThread"/> property.
-    /// </remarks>
-    public class Dispatcher : IDispatcher
+    private IDispatcherImpl _impl;
+    private bool _initialized;
+    internal object InstanceLock { get; } = new();
+    private IControlledDispatcherImpl? _controlledImpl;
+    private IDispatcherImplWithPendingInput? _pendingInputImpl;
+    private IDispatcherImplWithExplicitBackgroundProcessing? _backgroundProcessingImpl;
+    private readonly Thread _thread;
+
+    private readonly AvaloniaSynchronizationContext?[] _priorityContexts =
+        new AvaloniaSynchronizationContext?[DispatcherPriority.MaxValue - DispatcherPriority.MinValue + 1];
+
+    internal Dispatcher(IDispatcherImpl? impl)
     {
-        private readonly JobRunner _jobRunner;
-        private IPlatformThreadingInterface _platform;
-
-        public static Dispatcher UIThread { get; } =
-            new Dispatcher(AvaloniaLocator.Current.GetService<IPlatformThreadingInterface>());
-
-        public Dispatcher(IPlatformThreadingInterface platform)
+#if DEBUG
+        if (AvaloniaLocator.Current.GetService<IDispatcherImpl>() != null
+            || AvaloniaLocator.Current.GetService<IPlatformThreadingInterface>() != null)
+            throw new InvalidOperationException(
+                "Registering IDispatcherImpl or IPlatformThreadingInterface via locator is no longer valid");
+#endif
+        lock (s_globalLock)
         {
-            _platform = platform;
-            _jobRunner = new JobRunner(platform);
+            _thread = Thread.CurrentThread;
+            if (FromThread(_thread) != null)
+                throw new InvalidOperationException("The current thread already has a dispatcher");
 
-            if (_platform != null)
-            {
-                _platform.Signaled += _jobRunner.RunJobs;
-            }
+            // The first created dispatcher becomes "UI thread one"
+            s_uiThread ??= this;
+
+            s_dispatchers.Remove(Thread.CurrentThread);
+            s_dispatchers.Add(Thread.CurrentThread,
+                s_currentThreadDispatcher = new() { Reference = new WeakReference<Dispatcher>(this) });
         }
 
-        /// <summary>
-        /// Checks that the current thread is the UI thread.
-        /// </summary>
-        public bool CheckAccess() => _platform?.CurrentThreadIsLoopThread ?? true;
+        IsSta = _thread.GetApartmentState() == ApartmentState.STA;
 
-        /// <summary>
-        /// Checks that the current thread is the UI thread and throws if not.
-        /// </summary>
-        /// <exception cref="InvalidOperationException">
-        /// The current thread is not the UI thread.
-        /// </exception>
-        public void VerifyAccess()
-        {
-            if (!CheckAccess())
-                throw new InvalidOperationException("Call from invalid thread");
-        }
-
-        /// <summary>
-        /// Runs the dispatcher's main loop.
-        /// </summary>
-        /// <param name="cancellationToken">
-        /// A cancellation token used to exit the main loop.
-        /// </param>
-        public void MainLoop(CancellationToken cancellationToken)
-        {
-            var platform = AvaloniaLocator.Current.GetService<IPlatformThreadingInterface>();
-            cancellationToken.Register(() => platform.Signal(DispatcherPriority.Send));
-            platform.RunLoop(cancellationToken);
-        }
-
-        /// <summary>
-        /// Runs continuations pushed on the loop.
-        /// </summary>
-        public void RunJobs()
-        {
-            _jobRunner.RunJobs(null);
-        }
-
-        /// <summary>
-        /// Use this method to ensure that more prioritized tasks are executed
-        /// </summary>
-        /// <param name="minimumPriority"></param>
-        public void RunJobs(DispatcherPriority minimumPriority) => _jobRunner.RunJobs(minimumPriority);
-
-        /// <inheritdoc/>
-        public Task InvokeAsync(Action action, DispatcherPriority priority = DispatcherPriority.Normal)
-        {
-            Contract.Requires<ArgumentNullException>(action != null);
-            return _jobRunner.InvokeAsync(action, priority);
-        }
+        _impl = null!; // Set by ReplaceImplementation
+        ReplaceImplementation(impl);
         
-        /// <inheritdoc/>
-        public Task<TResult> InvokeAsync<TResult>(Func<TResult> function, DispatcherPriority priority = DispatcherPriority.Normal)
+
+        _unhandledExceptionEventArgs = new DispatcherUnhandledExceptionEventArgs(this);
+        _exceptionFilterEventArgs = new DispatcherUnhandledExceptionFilterEventArgs(this);
+    }
+
+    public bool SupportsRunLoops => _controlledImpl != null;
+
+    internal bool IsSta { get; }
+
+    /// <summary>
+    /// Checks that the current thread is the UI thread.
+    /// </summary>
+    public bool CheckAccess() => Thread.CurrentThread == _thread;
+
+    /// <summary>
+    /// Checks that the current thread is the UI thread and throws if not.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// The current thread is not the UI thread.
+    /// </exception>
+    public void VerifyAccess()
+    {
+        if (!CheckAccess())
         {
-            Contract.Requires<ArgumentNullException>(function != null);
-            return _jobRunner.InvokeAsync(function, priority);
+            // Used to inline VerifyAccess.
+            [DoesNotReturn]
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            static void ThrowVerifyAccess()
+                => throw new InvalidOperationException("The calling thread cannot access this object because a different thread owns it.");
+            ThrowVerifyAccess();
+        }
+    }
+
+    public Thread Thread => _thread;
+
+    internal AvaloniaSynchronizationContext GetContextWithPriority(DispatcherPriority priority)
+    {
+        DispatcherPriority.Validate(priority, nameof(priority));
+        var index = priority - DispatcherPriority.MinValue;
+        return _priorityContexts[index] ??= new(this, priority);
+    }
+
+    /// <summary>
+    /// Gets a <see cref="TaskScheduler"/> which executes tasks on this <see cref="Dispatcher"/>. A <see cref="DispatcherPriority"/> is captured from
+    /// the current <see cref="AvaloniaSynchronizationContext"/> if one is available. Otherwise, <see cref="DispatcherPriority.Default"/> is used.
+    /// </summary>
+    public TaskScheduler ToTaskScheduler() => SynchronizationContext.Current switch
+    {
+        AvaloniaSynchronizationContext avaloniaContext => avaloniaContext.ToTaskScheduler(),
+        _ => ToTaskScheduler(DispatcherPriority.Default),
+    };
+
+    /// <summary>
+    /// Gets a <see cref="TaskScheduler"/> which executes tasks on this <see cref="Dispatcher"/> with the specified <see cref="DispatcherPriority"/>.
+    /// </summary>
+    public TaskScheduler ToTaskScheduler(DispatcherPriority priority) => GetContextWithPriority(priority).ToTaskScheduler();
+
+    [PrivateApi]
+    public IDispatcherImpl PlatformImpl => _impl;
+    
+    private void ReplaceImplementation(IDispatcherImpl? impl)
+    {
+        // TODO: Consider moving the helper out of Avalonia.Win32 so
+        // it's usable earlier
+        using var _ = NonPumpingLockHelper.Use();
+
+
+        if (impl?.CurrentThreadIsLoopThread == false)
+            throw new InvalidOperationException("IDispatcherImpl belongs to a different thread");
+        
+        long? now = null;
+        if (_impl != null!) // Null in ctor
+        {
+            now = Now;
+            _impl.Timer -= OnOSTimer;
+            _impl.Signaled -= Signaled;
+            if (_backgroundProcessingImpl != null)
+                _backgroundProcessingImpl.ReadyForBackgroundProcessing -= OnReadyForExplicitBackgroundProcessing;
+            _impl = null!;
+            _controlledImpl = null;
+            _pendingInputImpl = null;
+            _backgroundProcessingImpl = null;
         }
 
-        /// <inheritdoc/>
-        public Task InvokeAsync(Func<Task> function, DispatcherPriority priority = DispatcherPriority.Normal)
-        {
-            Contract.Requires<ArgumentNullException>(function != null);
-            return _jobRunner.InvokeAsync(function, priority).Unwrap();
-        }
-
-        /// <inheritdoc/>
-        public Task<TResult> InvokeAsync<TResult>(Func<Task<TResult>> function, DispatcherPriority priority = DispatcherPriority.Normal)
-        {
-            Contract.Requires<ArgumentNullException>(function != null);
-            return _jobRunner.InvokeAsync(function, priority).Unwrap();
-        }
-
-        /// <inheritdoc/>
-        public void Post(Action action, DispatcherPriority priority = DispatcherPriority.Normal)
-        {
-            Contract.Requires<ArgumentNullException>(action != null);
-            _jobRunner.Post(action, priority);
-        }
-
-        /// <summary>
-        /// This is needed for platform backends that don't have internal priority system (e. g. win32)
-        /// To ensure that there are no jobs with higher priority
-        /// </summary>
-        /// <param name="currentPriority"></param>
-        internal void EnsurePriority(DispatcherPriority currentPriority)
-        {
-            if (currentPriority == DispatcherPriority.MaxValue)
-                return;
-            currentPriority += 1;
-            _jobRunner.RunJobs(currentPriority);
-        }
-
-        /// <summary>
-        /// Allows unit tests to change the platform threading interface.
-        /// </summary>
-        internal void UpdateServices()
-        {
-            if (_platform != null)
-            {
-                _platform.Signaled -= _jobRunner.RunJobs;
-            }
-
-            _platform = AvaloniaLocator.Current.GetService<IPlatformThreadingInterface>();
-            _jobRunner.UpdateServices();
-
-            if (_platform != null)
-            {
-                _platform.Signaled += _jobRunner.RunJobs;
-            }
-        }
+        if (impl != null)
+            _initialized = true;
+        else
+            impl = new ManagedDispatcherImpl(null);
+        _impl = impl;
+        _clockOffset = now is { } n ? n - impl.Now : 0;
+        
+        impl.Timer += OnOSTimer;
+        impl.Signaled += Signaled;
+        _controlledImpl = _impl as IControlledDispatcherImpl;
+        _pendingInputImpl = _impl as IDispatcherImplWithPendingInput;
+        _backgroundProcessingImpl = _impl as IDispatcherImplWithExplicitBackgroundProcessing;
+        _maximumInputStarvationTime = _backgroundProcessingImpl == null ?
+            MaximumInputStarvationTimeInFallbackMode :
+            MaximumInputStarvationTimeInExplicitProcessingExplicitMode;
+        if (_backgroundProcessingImpl != null)
+            _backgroundProcessingImpl.ReadyForBackgroundProcessing += OnReadyForExplicitBackgroundProcessing;
+        if (_signaled)
+            _impl.Signal();
+        if (_explicitBackgroundProcessingRequested) 
+            _backgroundProcessingImpl?.RequestBackgroundProcessing();
+            
+        _osTimerSetTo = null;
+        UpdateOSTimer();
     }
 }

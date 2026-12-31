@@ -7,11 +7,7 @@ using System.Text;
 using System.Threading.Tasks;
 using Xunit;
 
-#if AVALONIA_SKIA
 namespace Avalonia.Skia.RenderTests
-#else
-namespace Avalonia.Direct2D1.RenderTests.Media
-#endif
 {
     public class LinearGradientBrushTests : TestBase
     {
@@ -81,10 +77,10 @@ namespace Avalonia.Direct2D1.RenderTests.Media
                 StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
                 EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
                 GradientStops =
-                        {
-                            new GradientStop { Color = Colors.Red, Offset = 0 },
-                            new GradientStop { Color = Colors.Blue, Offset = 1 }
-                        }
+                {
+                    new GradientStop { Color = Colors.Red, Offset = 0 },
+                    new GradientStop { Color = Colors.Blue, Offset = 1 }
+                }
             };
 
             Decorator target = new Decorator
@@ -94,7 +90,9 @@ namespace Avalonia.Direct2D1.RenderTests.Media
                 Child = new DrawnControl(c =>
                 {
                     c.DrawRectangle(brush, null, new Rect(0, 0, 100, 100));
-                    c.DrawRectangle(brush, null, new Rect(100, 100, 100, 100));
+
+                    using (c.PushTransform(Matrix.CreateTranslation(100, 100)))
+                        c.DrawRectangle(brush, null, new Rect(0, 0, 100, 100));
                 }),
             };
 
@@ -107,6 +105,30 @@ namespace Avalonia.Direct2D1.RenderTests.Media
             private readonly Action<DrawingContext> _render;
             public DrawnControl(Action<DrawingContext> render) => _render = render;
             public override void Render(DrawingContext context) => _render(context);
+        }
+
+        [Theory,
+            InlineData(false),
+            InlineData(true)
+        ]
+        public async Task LinearGradientBrushIsProperlyMapped(bool relative)
+        {
+            var brush = new LinearGradientBrush
+            {
+                StartPoint = relative ? new RelativePoint(0, 0, RelativeUnit.Relative) : new RelativePoint(50,0, RelativeUnit.Absolute),
+                EndPoint = relative ? new RelativePoint(1, 1, RelativeUnit.Relative) : new RelativePoint(150,0, RelativeUnit.Absolute),
+                GradientStops =
+                {
+                    new GradientStop { Color = Colors.Red, Offset = 0 },
+                    new GradientStop { Color = Colors.Blue, Offset = 1 }
+                },
+                SpreadMethod = GradientSpreadMethod.Repeat
+            };
+            
+            var testName =
+                $"{nameof(LinearGradientBrushIsProperlyMapped)}_{brush.StartPoint.Unit}";
+            await RenderToFile(new RelativePointTestPrimitivesHelper(brush), testName);
+            CompareImages(testName);
         }
     }
 }

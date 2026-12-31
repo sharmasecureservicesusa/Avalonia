@@ -3,8 +3,8 @@ using System.IO;
 using System.Threading;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Avalonia.Platform.Internal;
 using Avalonia.Skia.Helpers;
-using Avalonia.Visuals.Media.Imaging;
 using SkiaSharp;
 
 namespace Avalonia.Skia
@@ -15,8 +15,10 @@ namespace Avalonia.Skia
     internal class WriteableBitmapImpl : IWriteableBitmapImpl, IDrawableBitmapImpl
     {
         private static readonly SKBitmapReleaseDelegate s_releaseDelegate = ReleaseProc;
-        private readonly SKBitmap _bitmap;
-        private readonly object _lock = new object();
+        private SKBitmap _bitmap;
+        private SKImage? _image;
+        private bool _imageValid;
+        private readonly object _lock = new();
         
         /// <summary>
         /// Create a WriteableBitmap from given stream.
@@ -25,8 +27,9 @@ namespace Avalonia.Skia
         public WriteableBitmapImpl(Stream stream)
         {
             using (var skiaStream = new SKManagedStream(stream))
+            using (var skData = SKData.Create(skiaStream))
             {
-                _bitmap = SKBitmap.Decode(skiaStream);
+                _bitmap = SKBitmap.Decode(skData);
 
                 if (_bitmap == null)
                 {
@@ -41,7 +44,8 @@ namespace Avalonia.Skia
         public WriteableBitmapImpl(Stream stream, int decodeSize, bool horizontal, BitmapInterpolationMode interpolationMode)
         {
             using (var skStream = new SKManagedStream(stream))
-            using (var codec = SKCodec.Create(skStream))
+            using (var skData = SKData.Create(skStream))
+            using (var codec = SKCodec.Create(skData))
             {
                 var info = codec.Info;
 
@@ -69,7 +73,8 @@ namespace Avalonia.Skia
 
                 if (bmp.Width != desired.Width || bmp.Height != desired.Height)
                 {
-                    var scaledBmp = bmp.Resize(desired, interpolationMode.ToSKFilterQuality());
+                    var isUpscaling = desired.Width > bmp.Width || desired.Height > bmp.Height;
+                    var scaledBmp = bmp.Resize(desired, interpolationMode.ToSKSamplingOptions(isUpscaling));
                     bmp.Dispose();
                     bmp = scaledBmp;
                 }
@@ -95,22 +100,13 @@ namespace Avalonia.Skia
 
             SKColorType colorType = format.ToSkColorType();
             SKAlphaType alphaType = alphaFormat.ToSkAlphaType();
-            
-            var runtimePlatform = AvaloniaLocator.Current?.GetService<IRuntimePlatform>();
-            
-            if (runtimePlatform != null)
-            {
-                _bitmap = new SKBitmap();
 
-                var nfo = new SKImageInfo(size.Width, size.Height, colorType, alphaType);
-                var blob = runtimePlatform.AllocBlob(nfo.BytesSize);
+            _bitmap = new SKBitmap();
 
-                _bitmap.InstallPixels(nfo, blob.Address, nfo.RowBytes, s_releaseDelegate, blob);
-            }
-            else
-            {
-                _bitmap = new SKBitmap(size.Width, size.Height, colorType, alphaType);
-            }
+            var nfo = new SKImageInfo(size.Width, size.Height, colorType, alphaType);
+            var blob = new UnmanagedBlob(nfo.BytesSize);
+
+            _bitmap.InstallPixels(nfo, blob.Address, nfo.RowBytes, s_releaseDelegate, blob);
 
             _bitmap.Erase(SKColor.Empty);
         }
@@ -123,35 +119,46 @@ namespace Avalonia.Skia
         public int Version { get; private set; } = 1;
 
         /// <inheritdoc />
-        public void Draw(DrawingContextImpl context, SKRect sourceRect, SKRect destRect, SKPaint paint)
+        public void Draw(DrawingContextImpl context, SKRect sourceRect, SKRect destRect, SKSamplingOptions samplingOptions, SKPaint paint)
         {
             lock (_lock)
-                context.Canvas.DrawBitmap(_bitmap, sourceRect, destRect, paint);
-        }
-
-        /// <inheritdoc />
-        public void Dispose()
-        {
-            _bitmap.Dispose();
-        }
-
-        /// <inheritdoc />
-        public void Save(Stream stream)
-        {
-            using (var image = GetSnapshot())
             {
-                ImageSavingHelper.SaveImage(image, stream);
+                if (_image == null || !_imageValid)
+                {
+                    _image?.Dispose();
+                    _image = null;
+                    // NOTE: this does a snapshot of the bitmap. If SKCanvas is not GPU-backed we might want to avoid
+                    // that by force-sharing the pixel data with SKBitmap, but that would require manual pixel
+                    // buffer management
+                    _image = GetSnapshot();
+                    _imageValid = true;
+                }
+                context.Canvas.DrawImage(_image, sourceRect, destRect, samplingOptions, paint);
             }
         }
 
         /// <inheritdoc />
-        public void Save(string fileName)
+        public virtual void Dispose()
         {
-            using (var image = GetSnapshot())
+            lock (_lock)
             {
-                ImageSavingHelper.SaveImage(image, fileName);
+                _image?.Dispose();
+                _image = null;
+                _bitmap.Dispose();
+                _bitmap = null!;
             }
         }
+
+        public void Save(Stream stream, BitmapEncoderOptions options)
+        {
+            using var image = GetSnapshot();
+
+            ImageSavingHelper.SaveImage(image, stream, options);
+        }
+        
+        public PixelFormat? Format => _bitmap.ColorType.ToAvalonia();
+
+        public AlphaFormat? AlphaFormat => _bitmap.AlphaType.ToAlphaFormat();
 
         /// <inheritdoc />
         public ILockedFramebuffer Lock() => new BitmapFramebuffer(this, _bitmap);
@@ -173,7 +180,7 @@ namespace Avalonia.Skia
         /// <param name="ctx">Blob.</param>
         private static void ReleaseProc(IntPtr address, object ctx)
         {
-            ((IUnmanagedBlob)ctx).Dispose();
+            ((UnmanagedBlob)ctx).Dispose();
         }
 
         /// <summary>
@@ -201,9 +208,10 @@ namespace Avalonia.Skia
             {
                 _bitmap.NotifyPixelsChanged();
                 _parent.Version++;
+                _parent._imageValid = false;
                 Monitor.Exit(_parent._lock);
-                _bitmap = null;
-                _parent = null;
+                _bitmap = null!;
+                _parent = null!;
             }
             
             /// <inheritdoc />
@@ -216,10 +224,11 @@ namespace Avalonia.Skia
             public int RowBytes => _bitmap.RowBytes;
 
             /// <inheritdoc />
-            public Vector Dpi { get; } = SkiaPlatform.DefaultDpi;
-
+            public Vector Dpi => _parent.Dpi;
             /// <inheritdoc />
             public PixelFormat Format => _bitmap.ColorType.ToPixelFormat();
+
+            public AlphaFormat AlphaFormat => _bitmap.AlphaType.ToAlphaFormat();
         }
     }
 }

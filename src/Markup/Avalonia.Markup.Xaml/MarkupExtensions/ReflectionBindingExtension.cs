@@ -1,69 +1,47 @@
-using Avalonia.Data;
 using System;
+using System.Diagnostics.CodeAnalysis;
+using Avalonia.Controls;
+using Avalonia.Data;
 
 namespace Avalonia.Markup.Xaml.MarkupExtensions
 {
-    using Avalonia.Controls;
-    using Avalonia.Data.Converters;
-    using Avalonia.Markup.Data;
-    using Avalonia.Styling;
-    using System.ComponentModel;
-
-    public class ReflectionBindingExtension
+    [RequiresUnreferencedCode(TrimmingMessages.ReflectionBindingRequiresUnreferencedCodeMessage)]
+    [RequiresDynamicCode(TrimmingMessages.ReflectionBindingRequiresDynamicCodeMessage)]
+    public sealed class ReflectionBindingExtension : ReflectionBinding
     {
-        public ReflectionBindingExtension()
-        {
-        }
+        /// <summary>
+        /// Initializes a new instance of the <see cref="ReflectionBinding"/> class.
+        /// </summary>
+        public ReflectionBindingExtension() { }
 
-        public ReflectionBindingExtension(string path)
-        {
-            Path = path;
-        }
+        /// <summary>
+        /// Initializes a new instance of the <see cref="ReflectionBinding"/> class.
+        /// </summary>
+        /// <param name="path">The binding path.</param>
+        public ReflectionBindingExtension(string path) : base(path) { }
 
-        public Binding ProvideValue(IServiceProvider serviceProvider)
+        public ReflectionBinding ProvideValue(IServiceProvider serviceProvider)
         {
-            var descriptorContext = (ITypeDescriptorContext)serviceProvider;
-
-            return new Binding
+            return new ReflectionBinding
             {
-                TypeResolver = descriptorContext.ResolveType,
+                TypeResolver = serviceProvider.ResolveType,
                 Converter = Converter,
+                ConverterCulture = ConverterCulture,
                 ConverterParameter = ConverterParameter,
                 ElementName = ElementName,
                 FallbackValue = FallbackValue,
                 Mode = Mode,
                 Path = Path,
                 Priority = Priority,
+                Delay = Delay,
                 Source = Source,
                 StringFormat = StringFormat,
                 RelativeSource = RelativeSource,
-                DefaultAnchor = new WeakReference(descriptorContext.GetDefaultAnchor()),
+                DefaultAnchor = new WeakReference(serviceProvider.GetDefaultAnchor()),
                 TargetNullValue = TargetNullValue,
-                NameScope = new WeakReference<INameScope>(serviceProvider.GetService<INameScope>())
+                NameScope = new WeakReference<INameScope?>(serviceProvider.GetService<INameScope>()),
+                UpdateSourceTrigger = UpdateSourceTrigger,
             };
         }
-
-        public IValueConverter Converter { get; set; }
-
-        public object ConverterParameter { get; set; }
-
-        public string ElementName { get; set; }
-
-        public object FallbackValue { get; set; } = AvaloniaProperty.UnsetValue;
-
-        public BindingMode Mode { get; set; }
-
-        [ConstructorArgument("path")]
-        public string Path { get; set; }
-
-        public BindingPriority Priority { get; set; } = BindingPriority.LocalValue;
-
-        public object Source { get; set; }
-
-        public string StringFormat { get; set; }
-
-        public RelativeSource RelativeSource { get; set; }
-
-        public object TargetNullValue { get; set; } = AvaloniaProperty.UnsetValue;
     }
 }

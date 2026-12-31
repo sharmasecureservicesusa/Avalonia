@@ -1,10 +1,11 @@
 using System.Linq;
 using Avalonia.Controls.UnitTests;
+using Avalonia.UnitTests;
 using Xunit;
 
 namespace Avalonia.Controls.Templates.UnitTests
 {
-    public class TemplateExtensionsTests
+    public class TemplateExtensionsTests : ScopedTestBase
     {
         /// <summary>
         /// Control templates can themselves contain templated controls. Make sure that
@@ -18,17 +19,17 @@ namespace Avalonia.Controls.Templates.UnitTests
             var border1 = new Border
             {
                 Name = "border1",
-                [StyledElement.TemplatedParentProperty] = target,
+                TemplatedParent = target,
             };
             var inner = new TestTemplatedControl
             {
                 Name = "inner",
-                [StyledElement.TemplatedParentProperty] = target,
+                TemplatedParent = target,
             };
-            var border2 = new Border { Name = "border2", [StyledElement.TemplatedParentProperty] = inner };
-            var border3 = new Border { Name = "border3", [StyledElement.TemplatedParentProperty] = inner };
-            var border4 = new Border { Name = "border4", [StyledElement.TemplatedParentProperty] = target };
-            var border5 = new Border { Name = "border5", [StyledElement.TemplatedParentProperty] = null };
+            var border2 = new Border { Name = "border2", TemplatedParent = inner };
+            var border3 = new Border { Name = "border3", TemplatedParent = inner };
+            var border4 = new Border { Name = "border4", TemplatedParent = target };
+            var border5 = new Border { Name = "border5", TemplatedParent = null };
 
             target.AddVisualChild(border1);
             border1.Child = inner;
@@ -37,7 +38,7 @@ namespace Avalonia.Controls.Templates.UnitTests
             border3.Child = border4;
             border4.Child = border5;
 
-            var result = target.GetTemplateChildren().Select(x => x.Name).ToArray();
+            var result = target.GetTemplateDescendants().Select(x => x.Name).ToArray();
 
             Assert.Equal(new[] { "border1", "inner", "border4" }, result);
         }

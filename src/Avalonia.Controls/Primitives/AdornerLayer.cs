@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Specialized;
+using System.Linq;
+using Avalonia.Input.TextInput;
 using Avalonia.Media;
-using Avalonia.Rendering;
+using Avalonia.Reactive;
 using Avalonia.VisualTree;
-
-#nullable enable
 
 namespace Avalonia.Controls.Primitives
 {
@@ -12,10 +12,7 @@ namespace Avalonia.Controls.Primitives
     /// Represents a surface for showing adorners.
     /// Adorners are always on top of the adorned element and are positioned to stay relative to the adorned element.
     /// </summary>
-    /// <remarks>
-    /// TODO: Need to track position of adorned elements and move the adorner if they move.
-    /// </remarks>
-    public class AdornerLayer : Canvas, ICustomSimpleHitTest
+    public class AdornerLayer : Canvas
     {
         /// <summary>
         /// Allows for getting and setting of the adorned element.
@@ -29,17 +26,38 @@ namespace Avalonia.Controls.Primitives
         public static readonly AttachedProperty<bool> IsClipEnabledProperty =
             AvaloniaProperty.RegisterAttached<AdornerLayer, Visual, bool>("IsClipEnabled", true);
 
-        private static readonly AttachedProperty<AdornedElementInfo> s_adornedElementInfoProperty =
-            AvaloniaProperty.RegisterAttached<AdornerLayer, Visual, AdornedElementInfo>("AdornedElementInfo");
+        /// <summary>
+        /// Allows for getting and setting of the adorner for control.
+        /// </summary>
+        public static readonly AttachedProperty<Control?> AdornerProperty =
+            AvaloniaProperty.RegisterAttached<AdornerLayer, Visual, Control?>("Adorner");
+
+        /// <summary>
+        /// Defines the <see cref="DefaultFocusAdorner"/> property.
+        /// </summary>
+        public static readonly StyledProperty<ITemplate<Control>?> DefaultFocusAdornerProperty =
+            AvaloniaProperty.Register<AdornerLayer, ITemplate<Control>?>(nameof(DefaultFocusAdorner));
+        
+        private static readonly AttachedProperty<AdornedElementInfo?> s_adornedElementInfoProperty =
+            AvaloniaProperty.RegisterAttached<AdornerLayer, Visual, AdornedElementInfo?>("AdornedElementInfo");
+
+        private static readonly AttachedProperty<AdornerLayer?> s_savedAdornerLayerProperty =
+            AvaloniaProperty.RegisterAttached<Visual, Visual, AdornerLayer?>("SavedAdornerLayer");
+
+        private TransformTrackingHelper _trackingHelper = new TransformTrackingHelper(false);
 
         static AdornerLayer()
         {
             AdornedElementProperty.Changed.Subscribe(AdornedElementChanged);
+            AdornerProperty.Changed.Subscribe(AdornerChanged);
+            IsClipEnabledProperty.Changed.Subscribe(AdornerIsClipEnabledChanged);
         }
 
-        public AdornerLayer()
+        internal AdornerLayer()
         {
             Children.CollectionChanged += ChildrenCollectionChanged;
+            _trackingHelper.SetVisual(this);
+            _trackingHelper.MatrixChanged += delegate { InvalidateMeasure(); };
         }
 
         public static Visual? GetAdornedElement(Visual adorner)
@@ -47,14 +65,39 @@ namespace Avalonia.Controls.Primitives
             return adorner.GetValue(AdornedElementProperty);
         }
 
-        public static void SetAdornedElement(Visual adorner, Visual adorned)
+        public static void SetAdornedElement(Visual adorner, Visual? adorned)
         {
             adorner.SetValue(AdornedElementProperty, adorned);
         }
 
-        public static AdornerLayer? GetAdornerLayer(IVisual visual)
+        public static AdornerLayer? GetAdornerLayer(Visual visual)
         {
-            return visual.FindAncestorOfType<VisualLayerManager>()?.AdornerLayer;
+            // Check if the visual is inside an OverlayLayer with a dedicated AdornerLayer
+            foreach (var ancestor in visual.GetSelfAndVisualAncestors())
+            {
+                if (GetDirectAdornerLayer(ancestor) is { } adornerLayer)
+                    return adornerLayer;
+            }
+
+            if (TopLevel.GetTopLevel(visual) is { } topLevel)
+            {
+                foreach (var descendant in topLevel.GetVisualDescendants())
+                {
+                    if (GetDirectAdornerLayer(descendant) is { } adornerLayer)
+                        return adornerLayer;
+                }
+            }
+
+            return null;
+
+            static AdornerLayer? GetDirectAdornerLayer(Visual visual)
+            {
+                if (visual is OverlayLayer { AdornerLayer: { } adornerLayer })
+                    return adornerLayer;
+                if (visual is VisualLayerManager vlm)
+                    return vlm.AdornerLayer;
+                return null;
+            }
         }
 
         public static bool GetIsClipEnabled(Visual adorner)
@@ -67,42 +110,169 @@ namespace Avalonia.Controls.Primitives
             adorner.SetValue(IsClipEnabledProperty, isClipEnabled);
         }
 
+        public static Control? GetAdorner(Visual visual)
+        {
+            return visual.GetValue(AdornerProperty);
+        }
+
+        public static void SetAdorner(Visual visual, Control? adorner)
+        {
+            visual.SetValue(AdornerProperty, adorner);
+        }
+
+        /// <summary>
+        /// Gets or sets the default control's focus adorner.
+        /// </summary>
+        public ITemplate<Control>? DefaultFocusAdorner
+        {
+            get => GetValue(DefaultFocusAdornerProperty);
+            set => SetValue(DefaultFocusAdornerProperty, value);
+        }
+        
+        private static void AdornerChanged(AvaloniaPropertyChangedEventArgs<Control?> e)
+        {
+            if (e.Sender is Visual visual)
+            {
+                var oldAdorner = e.OldValue.GetValueOrDefault();
+                var newAdorner = e.NewValue.GetValueOrDefault();
+
+                if (Equals(oldAdorner, newAdorner))
+                {
+                    return;
+                }
+
+                if (oldAdorner is { })
+                {
+                    visual.AttachedToVisualTree -= VisualOnAttachedToVisualTree;
+                    visual.DetachedFromVisualTree -= VisualOnDetachedFromVisualTree;
+                    Detach(visual, oldAdorner);
+                }
+
+                if (newAdorner is { })
+                {
+                    visual.AttachedToVisualTree += VisualOnAttachedToVisualTree;
+                    visual.DetachedFromVisualTree += VisualOnDetachedFromVisualTree;
+                    Attach(visual, newAdorner);
+                }
+            }
+        }
+
+        private static void VisualOnAttachedToVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
+        {
+            if (sender is Visual visual)
+            {
+                var adorner = GetAdorner(visual);
+                if (adorner is { })
+                {
+                    Attach(visual, adorner);
+                }
+            }
+        }
+
+        private static void VisualOnDetachedFromVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
+        {
+            if (sender is Visual visual)
+            {
+                var adorner = GetAdorner(visual);
+                if (adorner is { })
+                {
+                    Detach(visual, adorner);
+                }
+            }
+        }
+
+        private static void Attach(Visual visual, Control adorner)
+        {
+            var layer = AdornerLayer.GetAdornerLayer(visual);
+            AddVisualAdorner(visual, adorner, layer);
+            visual.SetValue(s_savedAdornerLayerProperty, layer);
+        }
+
+        private static void Detach(Visual visual, Control adorner)
+        {
+            var layer = visual.GetValue(s_savedAdornerLayerProperty);
+            RemoveVisualAdorner(visual, adorner, layer);
+            visual.ClearValue(s_savedAdornerLayerProperty);
+        }
+
+        private static void AddVisualAdorner(Visual visual, Control? adorner, AdornerLayer? layer)
+        {
+            if (adorner is null || layer == null || layer.Children.Contains(adorner))
+            {
+                return;
+            }
+
+            SetAdornedElement(adorner, visual);
+
+            ((ISetLogicalParent) adorner).SetParent(visual);
+            layer.Children.Add(adorner);
+        }
+
+        private static void RemoveVisualAdorner(Visual visual, Control? adorner, AdornerLayer? layer)
+        {
+            if (adorner is null || layer is null || !layer.Children.Contains(adorner))
+            {
+                return;
+            }
+
+            layer.Children.Remove(adorner);
+            ((ISetLogicalParent) adorner).SetParent(null);
+        }
+
+        /// <inheritdoc />
         protected override Size MeasureOverride(Size availableSize)
         {
             foreach (var child in Children)
             {
-                var info = child.GetValue(s_adornedElementInfoProperty);
+                if (child is AvaloniaObject ao)
+                {
+                    var info = ao.GetValue(s_adornedElementInfoProperty);
 
-                if (info != null && info.Bounds.HasValue)
-                {
-                    child.Measure(info.Bounds.Value.Bounds.Size);
-                }
-                else
-                {
-                    child.Measure(availableSize);
+                    if (info is { AdornedElement: not null })
+                    {
+                        child.Measure(info.AdornedElement.Bounds.Size);
+                    }
+                    else
+                    {
+                        child.Measure(availableSize);
+                    }
                 }
             }
 
             return default;
         }
 
+        /// <inheritdoc />
         protected override Size ArrangeOverride(Size finalSize)
         {
             foreach (var child in Children)
             {
-                var info = child.GetValue(s_adornedElementInfoProperty);
-                var isClipEnabled = child.GetValue(IsClipEnabledProperty);
+                if (child is AvaloniaObject ao)
+                {
+                    var info = ao.GetValue(s_adornedElementInfoProperty);
+                    var isClipEnabled = ao.GetValue(IsClipEnabledProperty);
 
-                if (info != null && info.Bounds.HasValue)
-                {
-                    child.RenderTransform = new MatrixTransform(info.Bounds.Value.Transform);
-                    child.RenderTransformOrigin = new RelativePoint(new Point(0,0), RelativeUnit.Absolute);
-                    UpdateClip(child, info.Bounds.Value, isClipEnabled);
-                    child.Arrange(info.Bounds.Value.Bounds);
-                }
-                else
-                {
-                    child.Arrange(new Rect(finalSize));
+                    var adorned = info?.AdornedElement;
+                    
+                    if (adorned != null)
+                    {
+                        child.Arrange(new(adorned.Bounds.Size));
+                        var transform = adorned.TransformToVisual(this);
+                        // If somebody decides that having Margin on an adorner is a good idea,
+                        // we need to compensate for element being positioned at non-(0,0) coords.
+                        if (transform != null && child.Bounds.Position != default)
+                        {
+                            transform = Matrix.CreateTranslation(child.Bounds.Position) * transform.Value *
+                                        Matrix.CreateTranslation(-child.Bounds.Position);
+                        }
+                        child.RenderTransform = new MatrixTransform(transform ?? default);
+                        child.RenderTransformOrigin = new RelativePoint(new Point(0, 0), RelativeUnit.Absolute);
+                        UpdateClip(child, adorned, isClipEnabled);
+                    }
+                    else
+                    {
+                        ArrangeChild(child, finalSize);
+                    }
                 }
             }
 
@@ -117,37 +287,30 @@ namespace Avalonia.Controls.Primitives
             layer?.UpdateAdornedElement(adorner, adorned);
         }
 
-        private void UpdateClip(IControl control, TransformedBounds bounds, bool isEnabled)
+        private static void AdornerIsClipEnabledChanged(AvaloniaPropertyChangedEventArgs<bool> e)
+        {
+            var info = ((Visual)e.Sender).GetValue(s_adornedElementInfoProperty);
+            info?.UpdateSubscription();
+            info?.Layer?.InvalidateMeasure();
+        }
+
+        private void UpdateClip(Control control, Visual adorned, bool isEnabled)
         {
             if (!isEnabled)
             {
                 control.Clip = null;
-
                 return;
             }
 
-            if (!(control.Clip is RectangleGeometry clip))
-            {
-                clip = new RectangleGeometry();
-                control.Clip = clip;
-            }
-
-            var clipBounds = bounds.Bounds;
-
-            if (bounds.Transform.HasInverse)
-            {
-                clipBounds = bounds.Clip.TransformToAABB(bounds.Transform.Invert());
-            }
-
-            clip.Rect = clipBounds;
+            control.Clip = AdornerHelper.CalculateAdornerClip(adorned);
         }
 
-        private void ChildrenCollectionChanged(object sender, NotifyCollectionChangedEventArgs e)
+        private void ChildrenCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
         {
             switch (e.Action)
             {
                 case NotifyCollectionChangedAction.Add:
-                    foreach (Visual i in e.NewItems)
+                    foreach (Visual i in e.NewItems!)
                     {
                         UpdateAdornedElement(i, i.GetValue(AdornedElementProperty));
                     }
@@ -160,6 +323,12 @@ namespace Avalonia.Controls.Primitives
 
         private void UpdateAdornedElement(Visual adorner, Visual? adorned)
         {
+            if (adorner.CompositionVisual != null)
+            {
+                adorner.CompositionVisual.AdornedVisual = adorned?.CompositionVisual;
+                adorner.CompositionVisual.AdornerIsClipped = GetIsClipEnabled(adorner);
+            }
+
             var info = adorner.GetValue(s_adornedElementInfoProperty);
 
             if (info != null)
@@ -176,25 +345,35 @@ namespace Avalonia.Controls.Primitives
             {
                 if (info == null)
                 {
-                    info = new AdornedElementInfo();
+                    info = new AdornedElementInfo(adorner);
                     adorner.SetValue(s_adornedElementInfoProperty, info);
                 }
 
-                info.Subscription = adorned.GetObservable(TransformedBoundsProperty).Subscribe(x =>
-                {
-                    info.Bounds = x;
-                    InvalidateMeasure();
-                });
+                info.Layer = this;
+                info.AdornedElement = adorned;
+                info.UpdateSubscription();
             }
         }
 
-        public bool HitTest(Point point) => Children.HitTestCustom(point);
-
-        private class AdornedElementInfo
+        private class AdornedElementInfo(Visual adorner)
         {
+            public AdornerLayer? Layer { get; set; }
             public IDisposable? Subscription { get; set; }
+            public Visual? AdornedElement { get; set; }
 
-            public TransformedBounds? Bounds { get; set; }
+            public void UpdateSubscription()
+            {
+                Subscription?.Dispose();
+                Subscription = null;
+                if (AdornedElement != null)
+                {
+                    Subscription = AdornerHelper.SubscribeToAncestorPropertyChanges(AdornedElement,
+                        GetIsClipEnabled(adorner), () =>
+                        {
+                            Layer?.InvalidateMeasure();
+                        });
+                }
+            }
         }
     }
 }

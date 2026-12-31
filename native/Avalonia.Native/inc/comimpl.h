@@ -6,21 +6,23 @@
 #ifndef COMIMPL_H_INCLUDED
 #define COMIMPL_H_INCLUDED
 
+#include <atomic>
+#include <cstdint>
 #include <cstring>
-
-/**
- START_COM_CALL causes AddRef to be called at the beggining of a function.
- When a function is exited, it causes ReleaseRef to be called.
- This ensures that the object cannot be destroyed whilst the function is running.
- For example: Window Show is called, which triggers an event, and user calls Close inside the event
- causing the refcount to reach 0, and the object to be destroyed. Function then continues and this pointer
- will now be invalid.
- 
- START_COM_CALL protects against this scenario.
- */
-#define START_COM_CALL auto r = this->UnknownSelf()
+#include <memory>
+#include <mutex>
+#include <utility>
+#include <type_traits>
+#include <cstddef>
 
 __IID_DEF(IUnknown, 0, 0, 0, C0, 00, 00, 00, 00, 00, 00, 46);
+
+class ComObject;
+template<class T> struct MicroComImpl;
+
+// Private IID: ComObject answers QueryInterface for it with its own ComObject pointer.
+// Objects implemented in C# do not know it and return E_NOINTERFACE.
+__IID_DEF(AvnComObjectSelf, 6c1e2a4b, 93d5, 4f0e, b7, 21, 5a, 8e, c3, 0d, 4f, 96);
 
 template<class TInterface>
 class ComPtr
@@ -30,39 +32,47 @@ private:
 public:
     ComPtr()
     {
-        _obj = 0;
+        _obj = nullptr;
     }
-    
-    ComPtr(TInterface* pObj)
-    {
-        _obj = 0;
 
-        if (pObj)
-        {
-            _obj = pObj;
-            _obj->AddRef();
-        }
-    }
-    
-    ComPtr(const ComPtr& ptr)
+    ComPtr(std::nullptr_t)
     {
-        _obj = 0;
-        
-        if (ptr._obj)
-        {
-            _obj = ptr._obj;
-            _obj->AddRef();
-        }
+        _obj = nullptr;
+    }
 
-    }
-    
-    ComPtr& operator=(ComPtr other)
+    ComPtr(const ComPtr& ptr) : ComPtr()
     {
-        if(_obj != NULL)
-            _obj->Release();
-        _obj = other._obj;
-        if(_obj != NULL)
-            _obj->AddRef();
+        _microcom_attach(ptr._obj, false);
+    }
+
+    ComPtr(ComPtr&& ptr) noexcept
+    {
+        _obj = ptr._obj;
+        ptr._obj = nullptr;
+    }
+
+    template<class U, class = typename std::enable_if<std::is_convertible<U*, TInterface*>::value>::type>
+    ComPtr(const ComPtr<U>& other) : ComPtr()
+    {
+        _microcom_attach(other._microcom_get(), false);
+    }
+
+    ComPtr& operator=(const ComPtr& other)
+    {
+        _microcom_attach(other._obj, false);
+        return *this;
+    }
+
+    ComPtr& operator=(ComPtr&& other) noexcept
+    {
+        if (this != &other)
+        {
+            auto old = _obj;
+            _obj = other._obj;
+            other._obj = nullptr;
+            if (old)
+                old->Release();
+        }
         return *this;
     }
 
@@ -71,84 +81,204 @@ public:
         if (_obj)
         {
             _obj->Release();
-            _obj = 0;
+            _obj = nullptr;
         }
     }
-    
-    TInterface* getRaw()
+
+    TInterface* getRetainedReference() const
     {
-        return _obj;
-    }
-    
-    TInterface* getRetainedReference()
-    {
-        if(_obj == NULL)
-            return NULL;
+        if (_obj == nullptr)
+            return nullptr;
         _obj->AddRef();
         return _obj;
     }
-    
-    TInterface** getPPV()
+
+    // Safe on objects implemented in C#: those yield null
+    template<class TCast> ComPtr<TCast> dynamicCast() const;
+
+    // MicroCom smart pointer contract
+    void _microcom_attach(TInterface* obj, bool owns)
     {
+        if (obj && !owns)
+            obj->AddRef();
+        if (_obj)
+            _obj->Release();
+        _obj = obj;
+    }
+
+    TInterface* _microcom_get() const { return _obj; }
+    TInterface** _microcom_out()
+    {
+        if (_obj)
+        {
+            _obj->Release();
+            _obj = nullptr;
+        }
         return &_obj;
     }
-    
-    operator TInterface*() const
+
+    TInterface* _microcom_detach()
     {
-        return _obj;
+        auto rv = _obj;
+        _obj = nullptr;
+        return rv;
     }
-    TInterface& operator*() const
-    {
-        return *_obj;
-    }
-    TInterface** operator&()
-    {
-        return &_obj;
-    }
+
+    explicit operator bool() const { return _obj != nullptr; }
+    bool operator==(std::nullptr_t) const { return _obj == nullptr; }
+    bool operator!=(std::nullptr_t) const { return _obj != nullptr; }
+    template<class U> bool operator==(const ComPtr<U>& other) const { return _obj == other._microcom_get(); }
+    template<class U> bool operator!=(const ComPtr<U>& other) const { return _obj != other._microcom_get(); }
+
     TInterface* operator->() const
     {
         return _obj;
     }
 };
 
+template<class T, class... Args>
+ComPtr<T> comnew(Args&&... args)
+{
+    ComPtr<T> rv;
+    rv._microcom_attach(new T(std::forward<Args>(args)...), true);
+    return rv;
+}
+
+/**
+ * ComStaticPtr is a COM smart pointer for process-lifetime static singletons.
+ * It AddRef/Release on set/reset, but intentionally does NOT Release in its destructor
+ * to avoid crashes during app teardown when destruction order is undefined.
+ */
+template<class TInterface>
+class ComStaticPtr
+{
+private:
+    TInterface* _obj = nullptr;
+public:
+    ComStaticPtr() = default;
+    ~ComStaticPtr() = default;
+
+    ComStaticPtr(const ComPtr<TInterface>& ptr)
+    {
+        _obj = ptr.getRetainedReference();
+    }
+
+    ComStaticPtr(const ComStaticPtr&) = delete;
+    ComStaticPtr(ComStaticPtr&&) = delete;
+    ComStaticPtr& operator=(const ComStaticPtr&) = delete;
+    ComStaticPtr& operator=(ComStaticPtr&&) = delete;
+
+    void set(const ComPtr<TInterface>& obj)
+    {
+        if (_obj == obj._microcom_get())
+            return;
+        if (_obj)
+            _obj->Release();
+        _obj = obj.getRetainedReference();
+    }
+
+    void reset()
+    {
+        if (_obj)
+        {
+            _obj->Release();
+            _obj = nullptr;
+        }
+    }
+
+    operator ComPtr<TInterface>() const { return get(); }
+    ComPtr<TInterface> get() const
+    {
+        ComPtr<TInterface> rv;
+        rv._microcom_attach(_obj, false);
+        return rv;
+    }
+    explicit operator bool() const { return _obj != nullptr; }
+    TInterface* operator->() const { return _obj; }
+};
+
+class ComObjectWeakRefToken
+{
+    std::mutex _lock;
+    // Null after the last strong reference is released
+    ComObject* _target;
+public:
+    explicit ComObjectWeakRefToken(ComObject* target) : _target(target) {}
+    // Returns the target with a new strong reference, or null if the target is dead or in destruction
+    ComObject* TryAddRef();
+    // Called by the target after its last strong reference is released, before it is deleted
+    void Detach()
+    {
+        std::lock_guard<std::mutex> lock(_lock);
+        _target = nullptr;
+    }
+};
+
+
 class ComObject : public virtual IUnknown
 {
 private:
-    unsigned int _refCount;
+    friend class ComObjectWeakRefToken;
+    std::atomic<uint32_t> _refCount;
+    std::once_flag _weakRefsOnce;
+    std::shared_ptr<ComObjectWeakRefToken> _weakRefs;
+
+    bool TryAddRefFromWeak()
+    {
+        // The count reaches zero before Release detaches the weak token, so the token lock
+        // can be won while another thread already destroys the object. Never increment from zero.
+        auto count = _refCount.load(std::memory_order_relaxed);
+        while (count != 0)
+        {
+            if (_refCount.compare_exchange_weak(count, count + 1, std::memory_order_relaxed))
+                return true;
+        }
+        return false;
+    }
 public:
-    
+
     virtual ULONG AddRef()
     {
-        _refCount++;
-        return _refCount;
+        return _refCount.fetch_add(1, std::memory_order_relaxed) + 1;
     }
-    
-    
+
+
     virtual ULONG Release()
     {
-        _refCount--;
-        ULONG rv = _refCount;
-        if(_refCount == 0)
+        ULONG rv = _refCount.fetch_sub(1, std::memory_order_acq_rel) - 1;
+        if(rv == 0)
+        {
+            // No strong references remain, so _weakRefs can not be created concurrently
+            if(_weakRefs)
+                _weakRefs->Detach();
             delete(this);
+        }
         return rv;
     }
-    
-    ComObject()
+
+    ComObject() : _refCount(1)
     {
-        _refCount = 1;
-        
     }
+
     virtual ~ComObject()
     {
     }
-    
+
+    std::shared_ptr<ComObjectWeakRefToken> __GetWeakRefToken()
+    {
+        std::call_once(_weakRefsOnce, [this] { _weakRefs = std::make_shared<ComObjectWeakRefToken>(this); });
+        return _weakRefs;
+    }
+
     
     virtual ::HRESULT STDMETHODCALLTYPE QueryInterfaceImpl(REFIID riid, void **ppvObject) = 0;
     
     virtual ::HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid,
                                                      void **ppvObject)
     {
-        if(0 == memcmp(riid, &IID_IUnknown, sizeof(GUID)))
+        if(0 == memcmp(riid, &IID_AvnComObjectSelf, sizeof(GUID)))
+            *ppvObject = this;
+        else if(0 == memcmp(riid, &IID_IUnknown, sizeof(GUID)))
             *ppvObject = (IUnknown*)this;
         else
         {
@@ -156,18 +286,85 @@ public:
             if(rv != S_OK)
                 return rv;
         }
-        _refCount++;
+        AddRef();
         return S_OK;
     }
-    
-protected:
-   ComPtr<IUnknown> UnknownSelf()
-    {
-       return this;
-   }
-
 };
 
+inline ComObject* ComObjectWeakRefToken::TryAddRef()
+{
+    // The target clears _target under _lock before it is deleted
+    std::lock_guard<std::mutex> lock(_lock);
+    if (_target == nullptr || !_target->TryAddRefFromWeak())
+        return nullptr;
+    return _target;
+}
+
+template<class TInterface>
+template<class TCast>
+ComPtr<TCast> ComPtr<TInterface>::dynamicCast() const
+{
+    if (_obj == nullptr)
+        return nullptr;
+    ComPtr<ComObject> self;
+    if (_obj->QueryInterface(&IID_AvnComObjectSelf, (void**)self._microcom_out()) != S_OK || !self)
+        return nullptr;
+    ComPtr<TCast> rv;
+    rv._microcom_attach(dynamic_cast<TCast*>(self._microcom_get()), false);
+    return rv;
+}
+
+// Strong reference to the calling object, for passing `this` where a ComPtr is expected
+template<class T, class = typename std::enable_if<std::is_base_of<ComObject, T>::value>::type>
+ComPtr<T> comself(T* self)
+{
+    ComPtr<T> rv;
+    rv._microcom_attach(self, false);
+    return rv;
+}
+
+template<class TClass>
+class ComObjectWeakPtr
+{
+private:
+    std::shared_ptr<ComObjectWeakRefToken> _token;
+    TClass* _rawPtr;
+public:
+    ComPtr<TClass> tryGet()
+    {
+        if(_rawPtr == nullptr || _token->TryAddRef() == nullptr)
+            return nullptr;
+        ComPtr<TClass> rv;
+        rv._microcom_attach(_rawPtr, true);
+        return rv;
+    }
+    
+    template<class TCast> ComPtr<TCast> tryGetWithCast()
+    {
+        return tryGet().template dynamicCast<TCast>();
+    }
+    
+    template<class U, class = typename std::enable_if<std::is_convertible<U*, TClass*>::value>::type>
+    ComObjectWeakPtr(const ComPtr<U>& obj)
+    {
+        _rawPtr = static_cast<TClass*>(obj._microcom_get());
+        if(_rawPtr)
+            _token = _rawPtr->__GetWeakRefToken();
+    }
+    
+    ComObjectWeakPtr()
+    {
+        _rawPtr = nullptr;
+        _token = nullptr;
+    }
+
+    ComObjectWeakPtr(std::nullptr_t) : ComObjectWeakPtr()
+    {
+    }
+    
+    bool operator==(const ComObjectWeakPtr& other) const { return _rawPtr == other._rawPtr; }
+    bool operator!=(const ComObjectWeakPtr& other) const { return _rawPtr != other._rawPtr; }
+};
 
 #define FORWARD_IUNKNOWN() \
 virtual ULONG Release() override \
@@ -201,7 +398,7 @@ public:
     virtual ~ComUnknownObject(){}
 };
 
-template<class TInterface, GUID const* TIID> class ComSingleObject : public ComObject, public virtual TInterface
+template<class TInterface, GUID const* TIID> class ComSingleObject : public ComObject, public virtual MicroComImpl<TInterface>
 {
     BEGIN_INTERFACE_MAP()
     INTERFACE_MAP_ENTRY(TInterface, *TIID)

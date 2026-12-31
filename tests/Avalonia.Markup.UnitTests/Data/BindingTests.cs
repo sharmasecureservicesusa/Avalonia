@@ -1,21 +1,19 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
+using System.ComponentModel;
 using System.Reactive.Linq;
+using System.Runtime.CompilerServices;
 using Avalonia.Controls;
 using Avalonia.Data;
-using Avalonia.Markup.Data;
+using Avalonia.Data.Converters;
+using Avalonia.Threading;
+using Avalonia.UnitTests;
 using Moq;
 using Xunit;
-using System.ComponentModel;
-using System.Runtime.CompilerServices;
-using Avalonia.UnitTests;
-using Avalonia.Data.Converters;
-using Avalonia.Data.Core;
 
 namespace Avalonia.Markup.UnitTests.Data
 {
-    public class BindingTests
+    public class BindingTests : ScopedTestBase
     {
         [Fact]
         public void OneWay_Binding_Should_Be_Set_Up()
@@ -90,9 +88,9 @@ namespace Avalonia.Markup.UnitTests.Data
 
         private class DummyObject : ICloneable
         {
-            private readonly string _val;
+            private readonly string? _val;
 
-            public DummyObject(string val)
+            public DummyObject(string? val)
             {
                 _val = val;
             }
@@ -107,12 +105,15 @@ namespace Avalonia.Markup.UnitTests.Data
                 return string.Equals(_val, other._val);
             }
 
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
-                if (ReferenceEquals(null, obj)) return false;
-                if (ReferenceEquals(this, obj)) return true;
-                if (obj.GetType() != this.GetType()) return false;
-                return Equals((DummyObject) obj);
+                if (ReferenceEquals(null, obj))
+                    return false;
+                if (ReferenceEquals(this, obj))
+                    return true;
+                if (obj.GetType() != this.GetType())
+                    return false;
+                return Equals((DummyObject)obj);
             }
 
             public override int GetHashCode()
@@ -122,7 +123,7 @@ namespace Avalonia.Markup.UnitTests.Data
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private WeakReference AssignValue(TestControl source, string val)
+        private static WeakReference AssignValue(TestControl source, string val)
         {
             var obj = new DummyObject(val);
 
@@ -149,18 +150,6 @@ namespace Avalonia.Markup.UnitTests.Data
             Assert.Equal("foo", target.Text);
             target.Text = "baz";
             Assert.Equal("bar", source.Foo);
-        }
-
-        [Fact]
-        public void OneTime_Binding_Releases_Subscription_If_DataContext_Set_Later()
-        {
-            var target = new TextBlock();
-            var source = new Source { Foo = "foo" };
-
-            target.Bind(TextBlock.TextProperty, new Binding("Foo", BindingMode.OneTime));
-            target.DataContext = source;
-
-            Assert.Equal(0, source.SubscriberCount);
         }
 
         [Fact]
@@ -305,67 +294,20 @@ namespace Avalonia.Markup.UnitTests.Data
             };
 
             var child = new Control();
-            var values = new List<object>();
+            var values = new List<object?>();
 
             child.GetObservable(Control.DataContextProperty).Subscribe(x => values.Add(x));
             child.Bind(Control.DataContextProperty, new Binding("Foo"));
 
-            // When binding to DataContext and the target isn't found, the binding should produce
+            // When binding to DataContext and the source isn't found, the binding should produce
             // null rather than UnsetValue in order to not propagate incorrect DataContexts from
             // parent controls while things are being set up. This logic is implemented in 
-            // `Avalonia.Markup.Data.Binding.Initiate`.
+            // `UntypedBindingExpressionBase.PublishValue`.
             Assert.True(child.IsSet(Control.DataContextProperty));
 
             root.Child = child;
 
             Assert.Equal(new[] { null, "bar" }, values);
-        }
-
-        [Fact]
-        public void Should_Use_DefaultValueConverter_When_No_Converter_Specified()
-        {
-            var target = new TextBlock(); ;
-            var binding = new Binding
-            {
-                Path = "Foo",
-            };
-
-            var result = binding.Initiate(target, TextBox.TextProperty).Subject;
-
-            Assert.IsType<DefaultValueConverter>(((BindingExpression)result).Converter);
-        }
-
-        [Fact]
-        public void Should_Use_Supplied_Converter()
-        {
-            var target = new TextBlock();
-            var converter = new Mock<IValueConverter>();
-            var binding = new Binding
-            {
-                Converter = converter.Object,
-                Path = "Foo",
-            };
-
-            var result = binding.Initiate(target, TextBox.TextProperty).Subject;
-
-            Assert.Same(converter.Object, ((BindingExpression)result).Converter);
-        }
-
-        [Fact]
-        public void Should_Pass_ConverterParameter_To_Supplied_Converter()
-        {
-            var target = new TextBlock();
-            var converter = new Mock<IValueConverter>();
-            var binding = new Binding
-            {
-                Converter = converter.Object,
-                ConverterParameter = "foo",
-                Path = "Bar",
-            };
-
-            var result = binding.Initiate(target, TextBox.TextProperty).Subject;
-
-            Assert.Same("foo", ((BindingExpression)result).ConverterParameter);
         }
 
         [Fact]
@@ -602,24 +544,158 @@ namespace Avalonia.Markup.UnitTests.Data
             var root = new Panel { Children = { target1, target2 } };
             var source = new Source { Foo = "foo" };
 
-            using (target1.Bind(TextBlock.TextProperty, new Binding("Foo", BindingMode.OneTime)))
-            using (target2.Bind(TextBlock.TextProperty, new Binding("Foo", BindingMode.OneWayToSource)))
+            using (target1.Bind(TextBlock.TextProperty, new Binding("Foo") { Mode = BindingMode.OneTime }))
+            using (target2.Bind(TextBlock.TextProperty, new Binding("Foo") { Mode = BindingMode.OneWayToSource }))
             {
                 root.DataContext = source;
             }
 
+            // Forces WeakEvent compact
+            Dispatcher.UIThread.RunJobs(null, TestContext.Current.CancellationToken);
+
             Assert.Equal(0, source.SubscriberCount);
+        }
+
+        [Fact]
+        public void Binding_Can_Resolve_Property_From_IReflectableType_Type()
+        {
+            var source = new DynamicReflectableType { ["Foo"] = "foo" };
+            var target = new TwoWayBindingTest { DataContext = source };
+            var binding = new Binding
+            {
+                Path = "Foo",
+            };
+
+            target.Bind(TwoWayBindingTest.TwoWayProperty, binding);
+
+            Assert.Equal("foo", target.TwoWay);
+            source["Foo"] = "bar";
+            Assert.Equal("bar", target.TwoWay);
+            target.TwoWay = "baz";
+            Assert.Equal("baz", source["Foo"]);
+        }
+
+        [Fact]
+        public void Binding_To_Types_Should_Work()
+        {
+            var type = typeof(string);
+            var textBlock = new TextBlock() { DataContext = type };
+            using (textBlock.Bind(TextBlock.TextProperty, new Binding("Name")))
+            {
+                Assert.Equal("String", textBlock.Text);
+            };
+        }
+
+        [Fact]
+        public void Binding_Producing_Default_Value_Should_Result_In_Correct_Priority()
+        {
+            var defaultValue = StyledPropertyClass.NullableDoubleProperty.GetDefaultValue(typeof(StyledPropertyClass));
+
+            var vm = new NullableValuesViewModel() { NullableDouble = defaultValue };
+            var target = new StyledPropertyClass();
+
+            target.Bind(StyledPropertyClass.NullableDoubleProperty, new Binding(nameof(NullableValuesViewModel.NullableDouble)) { Source = vm });
+
+            Assert.Equal(BindingPriority.LocalValue, target.GetDiagnosticInternal(StyledPropertyClass.NullableDoubleProperty).Priority);
+            Assert.Equal(defaultValue, target.GetValue(StyledPropertyClass.NullableDoubleProperty));
+        }
+
+        [Fact]
+        public void Binding_Non_Nullable_ValueType_To_Null_Reverts_To_Default_Value()
+        {
+            var source = new NullableValuesViewModel { NullableDouble = 42 };
+            var target = new StyledPropertyClass();
+            var binding = new Binding(nameof(source.NullableDouble)) { Source = source };
+
+            target.Bind(StyledPropertyClass.DoubleValueProperty, binding);
+            Assert.Equal(42, target.DoubleValue);
+
+            source.NullableDouble = null;
+
+            Assert.Equal(12.3, target.DoubleValue);
+        }
+
+        [Fact]
+        public void Binding_Nullable_ValueType_To_Null_Sets_Value_To_Null()
+        {
+            var source = new NullableValuesViewModel { NullableDouble = 42 };
+            var target = new StyledPropertyClass();
+            var binding = new Binding(nameof(source.NullableDouble)) { Source = source };
+
+            target.Bind(StyledPropertyClass.NullableDoubleProperty, binding);
+            Assert.Equal(42, target.NullableDouble);
+
+            source.NullableDouble = null;
+
+            Assert.Null(target.NullableDouble);
+        }
+
+        [Fact]
+        public void OneWayToSource_Binding_Does_Not_Override_TwoWay_Binding()
+        {
+            // Issue #2983
+            var target1 = new TextBlock();
+            var target2 = new TextBlock { Text = "OneWayToSource" };
+            var source = new Source { Foo = "foo" };
+            var root = new Panel
+            {
+                DataContext = source,
+                Children = { target1, target2 }
+            };
+
+            target1.Bind(TextBlock.TextProperty, new Binding("Foo") { Mode = BindingMode.TwoWay });
+            target2.Bind(TextBlock.TextProperty, new Binding("Foo") { Mode = BindingMode.OneWayToSource });
+
+            Assert.Equal("OneWayToSource", source.Foo);
+
+            target1.Text = "TwoWay";
+
+            Assert.Equal("TwoWay", source.Foo);
+        }
+
+        [Fact]
+        public void Target_Undoing_Property_Change_During_TwoWay_Binding_Does_Not_Cause_StackOverflow()
+        {
+            var source = new TestStackOverflowViewModel { BoolValue = true };
+            var target = new TwoWayBindingTest();
+
+            source.ResetSetterInvokedCount();
+
+            // The AlwaysFalse property is set to false in the PropertyChanged callback. Ensure
+            // that binding it to an initial `true` value with a two-way binding does not cause a
+            // stack overflow.
+            target.Bind(
+                TwoWayBindingTest.AlwaysFalseProperty,
+                new Binding(nameof(TestStackOverflowViewModel.BoolValue))
+                {
+                    Mode = BindingMode.TwoWay,
+                });
+
+            target.DataContext = source;
+
+            Assert.Equal(1, source.SetterInvokedCount);
+            Assert.False(source.BoolValue);
+            Assert.False(target.AlwaysFalse);
         }
 
         private class StyledPropertyClass : AvaloniaObject
         {
             public static readonly StyledProperty<double> DoubleValueProperty =
-                        AvaloniaProperty.Register<StyledPropertyClass, double>(nameof(DoubleValue));
+                        AvaloniaProperty.Register<StyledPropertyClass, double>(nameof(DoubleValue), 12.3);
 
             public double DoubleValue
             {
-                get { return GetValue(DoubleValueProperty); }
-                set { SetValue(DoubleValueProperty, value); }
+                get => GetValue(DoubleValueProperty);
+                set => SetValue(DoubleValueProperty, value);
+            }
+
+            public static StyledProperty<double?> NullableDoubleProperty =
+                AvaloniaProperty.Register<StyledPropertyClass, double?>(nameof(NullableDoubleProperty), -1);
+
+            public double? NullableDouble
+            {
+                get => GetValue(NullableDoubleProperty);
+                set => SetValue(NullableDoubleProperty, value);
             }
         }
 
@@ -634,8 +710,23 @@ namespace Avalonia.Markup.UnitTests.Data
             private double _doubleValue;
             public double DoubleValue
             {
-                get { return _doubleValue; }
-                set { SetAndRaise(DoubleValueProperty, ref _doubleValue, value); }
+                get => _doubleValue;
+                set => SetAndRaise(DoubleValueProperty, ref _doubleValue, value);
+            }
+        }
+
+        private class NullableValuesViewModel : INotifyPropertyChanged
+        {
+            public event PropertyChangedEventHandler? PropertyChanged;
+
+            private double? _nullableDouble;
+            public double? NullableDouble
+            {
+                get => _nullableDouble; set
+                {
+                    _nullableDouble = value;
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NullableDouble)));
+                }
             }
         }
 
@@ -645,13 +736,27 @@ namespace Avalonia.Markup.UnitTests.Data
 
             public const int MaxInvokedCount = 1000;
 
+            private bool _boolValue;
             private double _value;
 
-            public event PropertyChangedEventHandler PropertyChanged;
+            public event PropertyChangedEventHandler? PropertyChanged;
+
+            public bool BoolValue
+            {
+                get => _boolValue;
+                set
+                {
+                    if (_boolValue != value)
+                    {
+                        _boolValue = value;
+                        SetterInvokedCount++;
+                        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(BoolValue)));
+                    }
+                } }
 
             public double Value
             {
-                get { return _value; }
+                get => _value;
                 set
                 {
                     if (_value != value)
@@ -660,8 +765,10 @@ namespace Avalonia.Markup.UnitTests.Data
                         if (SetterInvokedCount < MaxInvokedCount)
                         {
                             _value = (int)value;
-                            if (_value > 75) _value = 75;
-                            if (_value < 25) _value = 25;
+                            if (_value > 75)
+                                _value = 75;
+                            if (_value < 25)
+                                _value = 25;
                         }
                         else
                         {
@@ -672,30 +779,48 @@ namespace Avalonia.Markup.UnitTests.Data
                     }
                 }
             }
+
+            public void ResetSetterInvokedCount() => SetterInvokedCount = 0;
         }
 
         private class TwoWayBindingTest : Control
         {
+            public static readonly StyledProperty<bool> AlwaysFalseProperty =
+                AvaloniaProperty.Register<StyledPropertyClass, bool>(nameof(AlwaysFalse));
             public static readonly StyledProperty<string> TwoWayProperty =
                 AvaloniaProperty.Register<TwoWayBindingTest, string>(
-                    "TwoWay", 
+                    "TwoWay",
                     defaultBindingMode: BindingMode.TwoWay);
+
+            public bool AlwaysFalse
+            {
+                get => GetValue(AlwaysFalseProperty);
+                set => SetValue(AlwaysFalseProperty, value);
+            }
 
             public string TwoWay
             {
-                get { return GetValue(TwoWayProperty); }
-                set { SetValue(TwoWayProperty, value); }
+                get => GetValue(TwoWayProperty);
+                set => SetValue(TwoWayProperty, value);
+            }
+
+            protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+            {
+                base.OnPropertyChanged(change);
+
+                if (change.Property == AlwaysFalseProperty)
+                    SetCurrentValue(AlwaysFalseProperty, false);
             }
         }
 
         public class Source : INotifyPropertyChanged
         {
-            private PropertyChangedEventHandler _propertyChanged;
-            private string _foo;
+            private PropertyChangedEventHandler? _propertyChanged;
+            private string? _foo;
 
-            public string Foo
+            public string? Foo
             {
-                get { return _foo; }
+                get => _foo;
                 set
                 {
                     _foo = value;
@@ -709,7 +834,7 @@ namespace Avalonia.Markup.UnitTests.Data
 
             public int SubscriberCount { get; private set; }
 
-            public event PropertyChangedEventHandler PropertyChanged
+            public event PropertyChangedEventHandler? PropertyChanged
             {
                 add { _propertyChanged += value; ++SubscriberCount; }
                 remove { _propertyChanged += value; --SubscriberCount; }
@@ -723,9 +848,9 @@ namespace Avalonia.Markup.UnitTests.Data
 
         public class WeakRefSource : INotifyPropertyChanged
         {
-            private WeakReference<object> _foo;
+            private WeakReference<object?>? _foo;
 
-            public object Foo
+            public object? Foo
             {
                 get
                 {
@@ -734,7 +859,7 @@ namespace Avalonia.Markup.UnitTests.Data
                         return null;
                     }
 
-                    if (_foo.TryGetTarget(out object target))
+                    if (_foo.TryGetTarget(out var target))
                     {
                         if (target is ICloneable cloneable)
                         {
@@ -748,13 +873,13 @@ namespace Avalonia.Markup.UnitTests.Data
                 }
                 set
                 {
-                    _foo = new WeakReference<object>(value);
+                    _foo = new WeakReference<object?>(value);
 
                     RaisePropertyChanged();
                 }
             }
 
-            public event PropertyChangedEventHandler PropertyChanged;
+            public event PropertyChangedEventHandler? PropertyChanged;
 
             private void RaisePropertyChanged([CallerMemberName] string prop = "")
             {
@@ -770,15 +895,15 @@ namespace Avalonia.Markup.UnitTests.Data
 
         private class TestControl : Control
         {
-            public static readonly DirectProperty<TestControl, object> ValueProperty =
-                AvaloniaProperty.RegisterDirect<TestControl, object>(
+            public static readonly DirectProperty<TestControl, object?> ValueProperty =
+                AvaloniaProperty.RegisterDirect<TestControl, object?>(
                     nameof(Value),
                     o => o.Value,
                     (o, v) => o.Value = v);
 
-            private object _value;
+            private object? _value;
 
-            public object Value
+            public object? Value
             {
                 get => _value;
                 set => SetAndRaise(ValueProperty, ref _value, value);
@@ -806,8 +931,8 @@ namespace Avalonia.Markup.UnitTests.Data
 
             public int Baz
             {
-                get { return GetValue(BazProperty); }
-                set { SetValue(BazProperty, value); }
+                get => GetValue(BazProperty);
+                set => SetValue(BazProperty, value);
             }
         }
     }

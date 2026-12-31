@@ -3,10 +3,9 @@ using System;
 namespace Avalonia.Data.Core.Plugins
 {
     /// <summary>
-    /// Defines how a member is read, written and observed by an
-    /// <see cref="ExpressionObserver"/>.
+    /// Defines how a member is read, written and observed by a binding.
     /// </summary>
-    public interface IPropertyAccessorPlugin
+    internal interface IPropertyAccessorPlugin
     {
         /// <summary>
         /// Checks whether this plugin can handle accessing the properties of the specified object.
@@ -25,7 +24,7 @@ namespace Avalonia.Data.Core.Plugins
         /// An <see cref="IPropertyAccessor"/> interface through which future interactions with the 
         /// property will be made.
         /// </returns>
-        IPropertyAccessor Start(WeakReference<object> reference,
+        IPropertyAccessor? Start(WeakReference<object?> reference,
             string propertyName);
     }
 }

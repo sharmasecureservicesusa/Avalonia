@@ -1,12 +1,25 @@
+#pragma once
+
+#include "com.h"
+#include "comimpl.h"
+#include "avalonia-native.h"
 
 @protocol IRenderTarget
--(void) setNewLayer: (CALayer*) layer;
--(HRESULT) setSwFrame: (AvnFramebuffer*) fb;
+
 -(void) resize: (AvnPixelSize) size withScale: (float) scale;
--(AvnPixelSize) pixelSize;
--(IAvnGlSurfaceRenderTarget*) createSurfaceRenderTarget;
+-(CALayer*) layer;
+
 @end
 
 @interface IOSurfaceRenderTarget : NSObject<IRenderTarget>
--(IOSurfaceRenderTarget*) initWithOpenGlContext: (IAvnGlContext*) context;
+-(IOSurfaceRenderTarget*) initWithOpenGlContext: (const ComPtr<IAvnGlContext>&) context;
+-(ComPtr<IAvnGlSurfaceRenderTarget>) createSurfaceRenderTarget;
+-(ComPtr<IAvnSoftwareRenderTarget>) createSoftwareRenderTarget;
+-(HRESULT) setSwFrame: (AvnFramebuffer*) fb;
+-(void)consumeSurfaces;
+@end
+
+@interface MetalRenderTarget : NSObject<IRenderTarget>
+-(MetalRenderTarget*) initWithDevice: (const ComPtr<IAvnMetalDevice>&) device;
+-(ComPtr<IAvnMetalRenderTarget>) createRenderTarget;
 @end

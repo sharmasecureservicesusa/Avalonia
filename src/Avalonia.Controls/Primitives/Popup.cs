@@ -1,29 +1,35 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
-using System.Linq;
-using System.Reactive.Disposables;
-using Avalonia.Controls.Mixins;
+using System.Diagnostics.CodeAnalysis;
+using Avalonia.Reactive;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls.Diagnostics;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
+using Avalonia.Input.TextInput;
+using Avalonia.Layout;
 using Avalonia.LogicalTree;
 using Avalonia.Metadata;
 using Avalonia.Platform;
 using Avalonia.VisualTree;
-
-#nullable enable
+using Avalonia.Media;
+using Avalonia.Interactivity;
 
 namespace Avalonia.Controls.Primitives
 {
     /// <summary>
     /// Displays a popup window.
     /// </summary>
-    public class Popup : Control, IVisualTreeHost, IPopupHostProvider
+    public class Popup : Control, IPopupHostProvider
     {
+        /// <summary>
+        /// Defines the <see cref="WindowManagerAddShadowHint"/> property.
+        /// </summary>
         public static readonly StyledProperty<bool> WindowManagerAddShadowHintProperty =
-            AvaloniaProperty.Register<PopupRoot, bool>(nameof(WindowManagerAddShadowHint), true);
+            AvaloniaProperty.Register<Popup, bool>(nameof(WindowManagerAddShadowHint), false);
 
         /// <summary>
         /// Defines the <see cref="Child"/> property.
@@ -32,13 +38,16 @@ namespace Avalonia.Controls.Primitives
             AvaloniaProperty.Register<Popup, Control?>(nameof(Child));
 
         /// <summary>
+        /// Defines the <see cref="InheritsTransform"/> property.
+        /// </summary>
+        public static readonly StyledProperty<bool> InheritsTransformProperty =
+            AvaloniaProperty.Register<Popup, bool>(nameof(InheritsTransform));
+
+        /// <summary>
         /// Defines the <see cref="IsOpen"/> property.
         /// </summary>
-        public static readonly DirectProperty<Popup, bool> IsOpenProperty =
-            AvaloniaProperty.RegisterDirect<Popup, bool>(
-                nameof(IsOpen),
-                o => o.IsOpen,
-                (o, v) => o.IsOpen = v);
+        public static readonly StyledProperty<bool> IsOpenProperty =
+            AvaloniaProperty.Register<Popup, bool>(nameof(IsOpen));
 
         /// <summary>
         /// Defines the <see cref="PlacementAnchor"/> property.
@@ -53,6 +62,7 @@ namespace Avalonia.Controls.Primitives
             AvaloniaProperty.Register<Popup, PopupPositionerConstraintAdjustment>(
                 nameof(PlacementConstraintAdjustment),
                 PopupPositionerConstraintAdjustment.FlipX | PopupPositionerConstraintAdjustment.FlipY |
+                PopupPositionerConstraintAdjustment.SlideX | PopupPositionerConstraintAdjustment.SlideY |
                 PopupPositionerConstraintAdjustment.ResizeX | PopupPositionerConstraintAdjustment.ResizeY);
 
         /// <summary>
@@ -62,10 +72,10 @@ namespace Avalonia.Controls.Primitives
             AvaloniaProperty.Register<Popup, PopupGravity>(nameof(PlacementGravity));
 
         /// <summary>
-        /// Defines the <see cref="PlacementMode"/> property.
+        /// Defines the <see cref="Placement"/> property.
         /// </summary>
-        public static readonly StyledProperty<PlacementMode> PlacementModeProperty =
-            AvaloniaProperty.Register<Popup, PlacementMode>(nameof(PlacementMode), defaultValue: PlacementMode.Bottom);
+        public static readonly StyledProperty<PlacementMode> PlacementProperty =
+            AvaloniaProperty.Register<Popup, PlacementMode>(nameof(Placement), defaultValue: PlacementMode.Bottom);
 
         /// <summary>
         /// Defines the <see cref="PlacementRect"/> property.
@@ -79,22 +89,23 @@ namespace Avalonia.Controls.Primitives
         public static readonly StyledProperty<Control?> PlacementTargetProperty =
             AvaloniaProperty.Register<Popup, Control?>(nameof(PlacementTarget));
 
-#pragma warning disable 618
         /// <summary>
-        /// Defines the <see cref="ObeyScreenEdges"/> property.
+        /// Defines the <see cref="CustomPopupPlacementCallback"/> property.
         /// </summary>
-        public static readonly StyledProperty<bool> ObeyScreenEdgesProperty =
-            AvaloniaProperty.Register<Popup, bool>(nameof(ObeyScreenEdges), true);
-#pragma warning restore 618
-
+        public static readonly StyledProperty<CustomPopupPlacementCallback?> CustomPopupPlacementCallbackProperty =
+            AvaloniaProperty.Register<Popup, CustomPopupPlacementCallback?>(nameof(CustomPopupPlacementCallback));
+        
+        /// <summary>
+        /// Defines the <see cref="OverlayDismissEventPassThrough"/> property.
+        /// </summary>
         public static readonly StyledProperty<bool> OverlayDismissEventPassThroughProperty =
             AvaloniaProperty.Register<Popup, bool>(nameof(OverlayDismissEventPassThrough));
 
-        public static readonly DirectProperty<Popup, IInputElement> OverlayInputPassThroughElementProperty =
-            AvaloniaProperty.RegisterDirect<Popup, IInputElement>(
-                nameof(OverlayInputPassThroughElement),
-                o => o.OverlayInputPassThroughElement,
-                (o, v) => o.OverlayInputPassThroughElement = v);
+        /// <summary>
+        /// Defines the <see cref="OverlayInputPassThroughElement"/> property.
+        /// </summary>
+        public static readonly StyledProperty<IInputElement?> OverlayInputPassThroughElementProperty =
+            AvaloniaProperty.Register<Popup, IInputElement?>(nameof(OverlayInputPassThroughElement));
 
         /// <summary>
         /// Defines the <see cref="HorizontalOffset"/> property.
@@ -115,37 +126,44 @@ namespace Avalonia.Controls.Primitives
             AvaloniaProperty.Register<Popup, double>(nameof(VerticalOffset));
 
         /// <summary>
-        /// Defines the <see cref="StaysOpen"/> property.
-        /// </summary>
-        [Obsolete("Use IsLightDismissEnabledProperty")]
-        public static readonly DirectProperty<Popup, bool> StaysOpenProperty =
-            AvaloniaProperty.RegisterDirect<Popup, bool>(
-                nameof(StaysOpen),
-                o => o.StaysOpen,
-                (o, v) => o.StaysOpen = v,
-                true);
-
-        /// <summary>
         /// Defines the <see cref="Topmost"/> property.
         /// </summary>
         public static readonly StyledProperty<bool> TopmostProperty =
             AvaloniaProperty.Register<Popup, bool>(nameof(Topmost));
 
-        private bool _isOpenRequested = false;
-        private bool _isOpen;
+        /// <summary>
+        /// Defines the <see cref="TakesFocusFromNativeControl"/> property.
+        /// </summary>
+        public static readonly AttachedProperty<bool> TakesFocusFromNativeControlProperty =
+            AvaloniaProperty.RegisterAttached<Popup, Control, bool>(nameof(TakesFocusFromNativeControl), true);
+
+        /// <summary>
+        /// Defines the <see cref="ShouldUseOverlayLayer"/> property.
+        /// </summary>
+        public static readonly StyledProperty<bool> ShouldUseOverlayLayerProperty =
+            AvaloniaProperty.Register<Popup, bool>(nameof(ShouldUseOverlayLayer));
+
+        /// <summary>
+        /// Defines the <see cref="IsUsingOverlayLayer"/> property.
+        /// </summary>
+        public static readonly DirectProperty<Popup, bool> IsUsingOverlayLayerProperty = AvaloniaProperty.RegisterDirect<Popup, bool>(
+            nameof(IsUsingOverlayLayer), o => o.IsUsingOverlayLayer);
+
+        private bool _isOpenRequested;
         private bool _ignoreIsOpenChanged;
+        private bool _isUsingOverlayLayer;
         private PopupOpenState? _openState;
-        private IInputElement _overlayInputPassThroughElement;
+        private Point? _pointerPosition;
         private Action<IPopupHost?>? _popupHostChangedHandler;
+        private List<Popup>? _openedPopups;
 
         /// <summary>
         /// Initializes static members of the <see cref="Popup"/> class.
         /// </summary>
         static Popup()
         {
-            IsHitTestVisibleProperty.OverrideDefaultValue<Popup>(false);
             ChildProperty.Changed.AddClassHandler<Popup>((x, e) => x.ChildChanged(e));
-            IsOpenProperty.Changed.AddClassHandler<Popup>((x, e) => x.IsOpenChanged((AvaloniaPropertyChangedEventArgs<bool>)e));            
+            IsOpenProperty.Changed.AddClassHandler<Popup>((x, e) => x.IsOpenChanged((AvaloniaPropertyChangedEventArgs<bool>)e));
         }
 
         /// <summary>
@@ -160,12 +178,25 @@ namespace Avalonia.Controls.Primitives
 
         internal event EventHandler<CancelEventArgs>? Closing;
 
-        public IPopupHost? Host => _openState?.PopupHost;
+        internal IPopupHost? Host => _openState?.PopupHost;
 
+        /// <summary>
+        /// Gets or sets what the popup is used for, which is passed to the platform popup window.
+        /// </summary>
+        internal PopupKind Kind { get; set; }
+
+        /// <summary>
+        /// Gets the popups that are currently open directly inside this popup, in the order they were opened.
+        /// </summary>
+        public IReadOnlyList<Popup> OpenedPopups => _openedPopups ?? (IReadOnlyList<Popup>)[];
+
+        /// <summary>
+        /// Gets or sets a hint to the window manager that a shadow should be added to the popup.
+        /// </summary>
         public bool WindowManagerAddShadowHint
         {
-            get { return GetValue(WindowManagerAddShadowHintProperty); }
-            set { SetValue(WindowManagerAddShadowHintProperty, value); }
+            get => GetValue(WindowManagerAddShadowHintProperty);
+            set => SetValue(WindowManagerAddShadowHintProperty, value);
         }
 
         /// <summary>
@@ -174,8 +205,8 @@ namespace Avalonia.Controls.Primitives
         [Content]
         public Control? Child
         {
-            get { return GetValue(ChildProperty); }
-            set { SetValue(ChildProperty, value); }
+            get => GetValue(ChildProperty);
+            set => SetValue(ChildProperty, value);
         }
 
         /// <summary>
@@ -189,6 +220,16 @@ namespace Avalonia.Controls.Primitives
         {
             get;
             set;
+        }
+
+        /// <summary>
+        /// Gets or sets a value that determines whether the popup inherits the render transform
+        /// from its <see cref="PlacementTarget"/>. Defaults to false.
+        /// </summary>
+        public bool InheritsTransform
+        {
+            get => GetValue(InheritsTransformProperty);
+            set => SetValue(InheritsTransformProperty, value);
         }
 
         /// <summary>
@@ -208,18 +249,18 @@ namespace Avalonia.Controls.Primitives
         /// </summary>
         public bool IsOpen
         {
-            get { return _isOpen; }
-            set { SetAndRaise(IsOpenProperty, ref _isOpen, value); }
+            get => GetValue(IsOpenProperty);
+            set => SetValue(IsOpenProperty, value);
         }
 
         /// <summary>
-        /// Gets or sets the anchor point on the <see cref="PlacementRect"/> when <see cref="PlacementMode"/>
+        /// Gets or sets the anchor point on the <see cref="PlacementRect"/> when <see cref="Placement"/>
         /// is <see cref="PlacementMode.AnchorAndGravity"/>.
         /// </summary>
         public PopupAnchor PlacementAnchor
         {
-            get { return GetValue(PlacementAnchorProperty); }
-            set { SetValue(PlacementAnchorProperty, value); }
+            get => GetValue(PlacementAnchorProperty);
+            set => SetValue(PlacementAnchorProperty, value);
         }
 
         /// <summary>
@@ -228,32 +269,32 @@ namespace Avalonia.Controls.Primitives
         /// </summary>
         public PopupPositionerConstraintAdjustment PlacementConstraintAdjustment
         {
-            get { return GetValue(PlacementConstraintAdjustmentProperty); }
-            set { SetValue(PlacementConstraintAdjustmentProperty, value); }
+            get => GetValue(PlacementConstraintAdjustmentProperty);
+            set => SetValue(PlacementConstraintAdjustmentProperty, value);
         }
 
         /// <summary>
         /// Gets or sets a value which defines in what direction the popup should open
-        /// when <see cref="PlacementMode"/> is <see cref="PlacementMode.AnchorAndGravity"/>.
+        /// when <see cref="Placement"/> is <see cref="PlacementMode.AnchorAndGravity"/>.
         /// </summary>
         public PopupGravity PlacementGravity
         {
-            get { return GetValue(PlacementGravityProperty); }
-            set { SetValue(PlacementGravityProperty, value); }
+            get => GetValue(PlacementGravityProperty);
+            set => SetValue(PlacementGravityProperty, value);
         }
 
         /// <summary>
-        /// Gets or sets the placement mode of the popup in relation to the <see cref="PlacementTarget"/>.
+        /// Gets or sets the desired placement of the popup in relation to the <see cref="PlacementTarget"/>.
         /// </summary>
-        public PlacementMode PlacementMode
+        public PlacementMode Placement
         {
-            get { return GetValue(PlacementModeProperty); }
-            set { SetValue(PlacementModeProperty, value); }
+            get => GetValue(PlacementProperty);
+            set => SetValue(PlacementProperty, value);
         }
 
         /// <summary>
-        /// Gets or sets the the anchor rectangle within the parent that the popup will be placed
-        /// relative to when <see cref="PlacementMode"/> is <see cref="PlacementMode.AnchorAndGravity"/>.
+        /// Gets or sets the anchor rectangle within the parent that the popup will be placed
+        /// relative to when <see cref="Placement"/> is <see cref="PlacementMode.AnchorAndGravity"/>.
         /// </summary>
         /// <remarks>
         /// The placement rect defines a rectangle relative to <see cref="PlacementTarget"/> around
@@ -264,8 +305,8 @@ namespace Avalonia.Controls.Primitives
         /// </remarks>
         public Rect? PlacementRect
         {
-            get { return GetValue(PlacementRectProperty); }
-            set { SetValue(PlacementRectProperty, value); }
+            get => GetValue(PlacementRectProperty);
+            set => SetValue(PlacementRectProperty, value);
         }
 
         /// <summary>
@@ -274,15 +315,17 @@ namespace Avalonia.Controls.Primitives
         [ResolveByName]
         public Control? PlacementTarget
         {
-            get { return GetValue(PlacementTargetProperty); }
-            set { SetValue(PlacementTargetProperty, value); }
+            get => GetValue(PlacementTargetProperty);
+            set => SetValue(PlacementTargetProperty, value);
         }
 
-        [Obsolete("This property has no effect")]
-        public bool ObeyScreenEdges
+        /// <summary>
+        /// Gets or sets a delegate handler method that positions the Popup control, when <see cref="Placement"/> is set to <see cref="PlacementMode.Custom"/>.
+        /// </summary>
+        public CustomPopupPlacementCallback? CustomPopupPlacementCallback
         {
-            get => GetValue(ObeyScreenEdgesProperty);
-            set => SetValue(ObeyScreenEdgesProperty, value);
+            get => GetValue(CustomPopupPlacementCallbackProperty);
+            set => SetValue(CustomPopupPlacementCallbackProperty, value);
         }
 
         /// <summary>
@@ -290,7 +333,7 @@ namespace Avalonia.Controls.Primitives
         /// through to the parent window.
         /// </summary>
         /// <remarks>
-        /// When <see cref="IsLightDismissEnabled"/> is set to true, clicks outside the the popup
+        /// When <see cref="IsLightDismissEnabled"/> is set to true, clicks outside the popup
         /// cause the popup to close. When <see cref="OverlayDismissEventPassThrough"/> is set to
         /// false, these clicks will be handled by the popup and not be registered by the parent
         /// window. When set to true, the events will be passed through to the parent window.
@@ -305,10 +348,10 @@ namespace Avalonia.Controls.Primitives
         /// Gets or sets an element that should receive pointer input events even when underneath
         /// the popup's overlay.
         /// </summary>
-        public IInputElement OverlayInputPassThroughElement
+        public IInputElement? OverlayInputPassThroughElement
         {
-            get => _overlayInputPassThroughElement;
-            set => SetAndRaise(OverlayInputPassThroughElementProperty, ref _overlayInputPassThroughElement, value);
+            get => GetValue(OverlayInputPassThroughElementProperty);
+            set => SetValue(OverlayInputPassThroughElementProperty, value);
         }
 
         /// <summary>
@@ -316,8 +359,8 @@ namespace Avalonia.Controls.Primitives
         /// </summary>
         public double HorizontalOffset
         {
-            get { return GetValue(HorizontalOffsetProperty); }
-            set { SetValue(HorizontalOffsetProperty, value); }
+            get => GetValue(HorizontalOffsetProperty);
+            set => SetValue(HorizontalOffsetProperty, value);
         }
 
         /// <summary>
@@ -325,19 +368,8 @@ namespace Avalonia.Controls.Primitives
         /// </summary>
         public double VerticalOffset
         {
-            get { return GetValue(VerticalOffsetProperty); }
-            set { SetValue(VerticalOffsetProperty, value); }
-        }
-
-        /// <summary>
-        /// Gets or sets a value indicating whether the popup should stay open when the popup is
-        /// pressed or loses focus.
-        /// </summary>
-        [Obsolete("Use IsLightDismissEnabled")]
-        public bool StaysOpen
-        {
-            get => !IsLightDismissEnabled;
-            set => IsLightDismissEnabled = !value;
+            get => GetValue(VerticalOffsetProperty);
+            set => SetValue(VerticalOffsetProperty, value);
         }
 
         /// <summary>
@@ -345,14 +377,49 @@ namespace Avalonia.Controls.Primitives
         /// </summary>
         public bool Topmost
         {
-            get { return GetValue(TopmostProperty); }
-            set { SetValue(TopmostProperty, value); }
+            get => GetValue(TopmostProperty);
+            set => SetValue(TopmostProperty, value);
         }
 
         /// <summary>
-        /// Gets the root of the popup window.
+        /// Gets or sets a value indicating whether the popup, on show, transfers focus from any
+        /// focused native control to Avalonia. The default is <c>true</c>.
         /// </summary>
-        IVisual? IVisualTreeHost.Root => _openState?.PopupHost.HostedVisualTreeRoot;
+        /// <remarks>
+        /// This property only applies to advanced native control embedding scenarios. By default,
+        /// if a popup is shown when a native control is focused, focus is transferred back to
+        /// Avalonia in order for the popup to receive input. If this property is set to
+        /// <c>false</c>, then the shown popup will not receive input until it receives an
+        /// interaction which explicitly focuses the popup, such as a mouse click.
+        /// </remarks>
+        public bool TakesFocusFromNativeControl
+        {
+            get => GetValue(TakesFocusFromNativeControlProperty);
+            set => SetValue(TakesFocusFromNativeControlProperty, value);
+        }
+
+        /// <summary>
+        /// Gets or sets a value that indicates whether the popup should be shown in the overlay layer of the parent window.
+        /// </summary>
+        /// <remarks>
+        /// When <see cref="ShouldUseOverlayLayer"/> is "false" implementation depends on the platform.
+        /// Use <see cref="IsUsingOverlayLayer"/> to get actual popup behavior.
+        /// This is an equvalent of `OverlayPopups` property of the platform options, but settable independently per each popup. 
+        /// </remarks>
+        public bool ShouldUseOverlayLayer
+        {
+            get => GetValue(ShouldUseOverlayLayerProperty);
+            set => SetValue(ShouldUseOverlayLayerProperty, value);
+        }
+
+        /// <summary>
+        /// Gets a value that indicates whether the popup is shown in the overlay layer of the parent window.
+        /// </summary>
+        public bool IsUsingOverlayLayer
+        {
+            get => _isUsingOverlayLayer;
+            private set => SetAndRaise(IsUsingOverlayLayerProperty, ref _isUsingOverlayLayer, value);
+        }
 
         IPopupHost? IPopupHostProvider.PopupHost => Host;
 
@@ -373,7 +440,10 @@ namespace Avalonia.Controls.Primitives
                 return;
             }
 
-            var placementTarget = PlacementTarget ?? this.FindLogicalAncestorOfType<IControl>();
+            if (((ILogical)this).IsAttachedToLogicalTree)
+                ApplyStyling();
+
+            var placementTarget = PlacementTarget ?? this.FindLogicalAncestorOfType<Control>();
 
             if (placementTarget == null)
             {
@@ -381,7 +451,7 @@ namespace Avalonia.Controls.Primitives
                 return;
             }
             
-            var topLevel = placementTarget.VisualRoot as TopLevel;
+            var topLevel = TopLevel.GetTopLevel(placementTarget);
 
             if (topLevel == null)
             {
@@ -390,49 +460,99 @@ namespace Avalonia.Controls.Primitives
             }
 
             _isOpenRequested = false;
-            var popupHost = OverlayPopupHost.CreatePopupHost(placementTarget, DependencyResolver);
 
-            var handlerCleanup = new CompositeDisposable(5);
+            var popupHost = OverlayPopupHost.CreatePopupHost(placementTarget, DependencyResolver, ShouldUseOverlayLayer);
+            var handlerCleanup = new CompositeDisposable(7);
 
-            popupHost.BindConstraints(this, WidthProperty, MinWidthProperty, MaxWidthProperty,
-                HeightProperty, MinHeightProperty, MaxHeightProperty, TopmostProperty).DisposeWith(handlerCleanup);
-
+            UpdateHostSizing(popupHost, topLevel, placementTarget);
+            popupHost.Topmost = Topmost;
+            popupHost.IsHitTestVisible = IsHitTestVisible;
             popupHost.SetChild(Child);
             ((ISetLogicalParent)popupHost).SetParent(this);
 
-            popupHost.ConfigurePosition(
-                placementTarget,
-                PlacementMode,
-                new Point(HorizontalOffset, VerticalOffset),
-                PlacementAnchor,
-                PlacementGravity,
-                PlacementConstraintAdjustment,
-                PlacementRect);
+            if (InheritsTransform)
+            {
+                TransformTrackingHelper.Track(placementTarget, true, PlacementTargetTransformChanged)
+                    .DisposeWith(handlerCleanup);
+            }
+            else
+            {
+                popupHost.Transform = null;
+            }
+
+            if (popupHost is PopupRoot topLevelPopup)
+            {
+                topLevelPopup
+                    .Bind(
+                        ThemeVariantScope.ActualThemeVariantProperty,
+                        this.GetBindingObservable(ThemeVariantScope.ActualThemeVariantProperty))
+                    .DisposeWith(handlerCleanup);
+            }
+
+            UpdateHostPosition(popupHost, placementTarget);
 
             SubscribeToEventHandler<IPopupHost, EventHandler<TemplateAppliedEventArgs>>(popupHost, RootTemplateApplied,
                 (x, handler) => x.TemplateApplied += handler,
                 (x, handler) => x.TemplateApplied -= handler).DisposeWith(handlerCleanup);
 
-            if (topLevel is Window window)
+            SubscribeToEventHandler<Control, EventHandler<VisualTreeAttachmentEventArgs>>(placementTarget, TargetDetached,
+                (x, handler) => x.DetachedFromVisualTree += handler,
+                (x, handler) => x.DetachedFromVisualTree -= handler).DisposeWith(handlerCleanup);
+
+            if (topLevel is Window window && window.PlatformImpl != null)
             {
                 SubscribeToEventHandler<Window, EventHandler>(window, WindowDeactivated,
                     (x, handler) => x.Deactivated += handler,
                     (x, handler) => x.Deactivated -= handler).DisposeWith(handlerCleanup);
-                
-                SubscribeToEventHandler<IWindowImpl, Action>(window.PlatformImpl, WindowLostFocus,
-                        (x, handler) => x.LostFocus += handler,
-                        (x, handler) => x.LostFocus -= handler).DisposeWith(handlerCleanup);
-            }
-            else
-            {
-                var parentPopupRoot = topLevel as PopupRoot;
 
-                if (parentPopupRoot?.Parent is Popup popup)
+                SubscribeToEventHandler<IWindowImpl, Action>(window.PlatformImpl, WindowLostFocus,
+                    (x, handler) => x.LostFocus += handler,
+                    (x, handler) => x.LostFocus -= handler).DisposeWith(handlerCleanup);
+
+                // Recalculate popup position on parent moved/resized, but not if placement was on pointer
+                if (Placement != PlacementMode.Pointer)
+                {
+                    SubscribeToEventHandler<IWindowImpl, Action<PixelPoint>>(window.PlatformImpl, WindowPositionChanged,
+                        (x, handler) => x.PositionChanged += handler,
+                        (x, handler) => x.PositionChanged -= handler).DisposeWith(handlerCleanup);
+
+                    if (placementTarget is Layoutable layoutTarget)
+                    {
+                        // If the placement target is moved, update the popup position
+                        SubscribeToEventHandler<Layoutable, EventHandler>(layoutTarget, PlacementTargetLayoutUpdated,
+                            (x, handler) => x.LayoutUpdated += handler,
+                            (x, handler) => x.LayoutUpdated -= handler).DisposeWith(handlerCleanup);
+                    }
+                }
+            }
+            else if (topLevel is PopupRoot parentPopupRoot)
+            {
+                SubscribeToEventHandler<PopupRoot, EventHandler<PixelPointEventArgs>>(parentPopupRoot, ParentPopupPositionChanged,
+                    (x, handler) => x.PositionChanged += handler,
+                    (x, handler) => x.PositionChanged -= handler).DisposeWith(handlerCleanup);
+
+                if (parentPopupRoot.Parent is Popup popup)
                 {
                     SubscribeToEventHandler<Popup, EventHandler<EventArgs>>(popup, ParentClosed,
                         (x, handler) => x.Closed += handler,
                         (x, handler) => x.Closed -= handler).DisposeWith(handlerCleanup);
                 }
+            }
+            else if (topLevel is { } wtl && wtl.PlatformImpl is IWindowBaseImpl wimpl)
+            {
+                SubscribeToEventHandler<ITopLevelImpl, Action>(wimpl, TopLevelLostPlatformFocus,
+                    (x, handler) => x.LostFocus += handler,
+                    (x, handler) => x.LostFocus -= handler).DisposeWith(handlerCleanup);
+
+                SubscribeToEventHandler<IWindowBaseImpl, Action>(wimpl, WindowBaseDeactivated,
+                    (x, handler) => x.Deactivated += handler,
+                    (x, handler) => x.Deactivated -= handler).DisposeWith(handlerCleanup);
+            }
+            else if (topLevel is { } tl && tl.PlatformImpl is ITopLevelImpl pimpl)
+            {
+                SubscribeToEventHandler<ITopLevelImpl, Action>(pimpl, TopLevelLostPlatformFocus,
+                    (x, handler) => x.LostFocus += handler,
+                    (x, handler) => x.LostFocus -= handler).DisposeWith(handlerCleanup);
             }
 
             InputManager.Instance?.Process.Subscribe(ListenForNonClientClick).DisposeWith(handlerCleanup);
@@ -448,38 +568,28 @@ namespace Avalonia.Controls.Primitives
                 state.popupHost.Dispose();
             });
 
-            if (IsLightDismissEnabled)
-            {
-                var dismissLayer = LightDismissOverlayLayer.GetLightDismissOverlayLayer(placementTarget);
+            _openState = new PopupOpenState(placementTarget, topLevel, popupHost, cleanupPopup, FindParentPopup(placementTarget));
+            UpdateLightDismissSubscription();
 
-                if (dismissLayer != null)
-                {
-                    dismissLayer.IsVisible = true;
-                    dismissLayer.InputPassThroughElement = _overlayInputPassThroughElement;
-                    
-                    Disposable.Create(() =>
-                    {
-                        dismissLayer.IsVisible = false;
-                        dismissLayer.InputPassThroughElement = null;
-                    }).DisposeWith(handlerCleanup);
-                    
-                    SubscribeToEventHandler<LightDismissOverlayLayer, EventHandler<PointerPressedEventArgs>>(
-                        dismissLayer,
-                        PointerPressedDismissOverlay,
-                        (x, handler) => x.PointerPressed += handler,
-                        (x, handler) => x.PointerPressed -= handler).DisposeWith(handlerCleanup);
-                }
-            }
-
-            _openState = new PopupOpenState(topLevel, popupHost, cleanupPopup);
+            if (_openState.ParentPopup is { } parentPopup)
+                parentPopup.AddOpenedPopup(this);
+            else
+                topLevel.AddOpenedPopup(this);
 
             WindowManagerAddShadowHintChanged(popupHost, WindowManagerAddShadowHint);
 
+            if (popupHost is PopupRoot { PlatformImpl: IPopupWithKindImpl popupWithKind })
+                popupWithKind.SetPopupKind(Kind);
+
             popupHost.Show();
+            IsUsingOverlayLayer = popupHost is OverlayPopupHost;
+
+            if (TakesFocusFromNativeControl)
+                popupHost.TakeFocus();
 
             using (BeginIgnoringIsOpen())
             {
-                IsOpen = true;
+                SetCurrentValue(IsOpenProperty, true);
             }
 
             Opened?.Invoke(this, EventArgs.Empty);
@@ -493,12 +603,34 @@ namespace Avalonia.Controls.Primitives
         public void Close() => CloseCore();
 
         /// <summary>
+        /// Gets the value of the <see cref="TakesFocusFromNativeControl"/> attached property on the
+        /// specified control.
+        /// </summary>
+        /// <param name="control">The control.</param>
+        public static bool GetTakesFocusFromNativeControl(Control control)
+        {
+            return control.GetValue(TakesFocusFromNativeControlProperty);
+        }
+
+        /// <summary>
+        /// Sets the value of the <see cref="TakesFocusFromNativeControl"/> attached property on the
+        /// specified control.
+        /// </summary>
+        /// <param name="control">The control.</param>
+        /// <param name="value">The value of the TakesFocusFromNativeControl property.</param>
+        public static void SetTakesFocusFromNativeControl(Control control, bool value)
+        {
+            control.SetValue(TakesFocusFromNativeControlProperty, value);
+        }
+
+        /// <summary>
         /// Measures the control.
         /// </summary>
         /// <param name="availableSize">The available size for the control.</param>
         /// <returns>A size of 0,0 as Popup itself takes up no space.</returns>
         protected override Size MeasureCore(Size availableSize)
         {
+            ApplyStyling();
             return new Size();
         }
 
@@ -520,6 +652,163 @@ namespace Avalonia.Controls.Primitives
             Close();
         }
 
+        /// <inheritdoc />
+        protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+        {
+            base.OnPropertyChanged(change);
+            if (_openState is not null)
+            {
+                if (change.Property == WidthProperty ||
+                    change.Property == MinWidthProperty ||
+                    change.Property == MaxWidthProperty ||
+                    change.Property == HeightProperty ||
+                    change.Property == MinHeightProperty ||
+                    change.Property == MaxHeightProperty)
+                {
+                    UpdateHostSizing(_openState.PopupHost, _openState.TopLevel, _openState.PlacementTarget);
+                }
+                else if (change.Property == PlacementTargetProperty ||
+                         change.Property == PlacementProperty ||
+                         change.Property == HorizontalOffsetProperty ||
+                         change.Property == VerticalOffsetProperty ||
+                         change.Property == PlacementAnchorProperty ||
+                         change.Property == PlacementConstraintAdjustmentProperty ||
+                         change.Property == PlacementRectProperty)
+                {
+                    if (change.Property == PlacementTargetProperty)
+                    {
+                        var newTarget = change.GetNewValue<Control?>() ?? this.FindLogicalAncestorOfType<Control>();
+
+                        if (newTarget is null || TopLevel.GetTopLevel(newTarget) != _openState.TopLevel)
+                        {
+                            Close();
+                            return;
+                        }
+
+                        _openState.PlacementTarget = newTarget;
+                    }
+
+                    UpdateHostPosition(_openState.PopupHost, _openState.PlacementTarget);
+                }
+                else if (change.Property == TopmostProperty)
+                {
+                    _openState.PopupHost.Topmost = change.GetNewValue<bool>();
+                }
+                else if (change.Property == IsHitTestVisibleProperty)
+                {
+                    _openState.PopupHost.IsHitTestVisible = change.GetNewValue<bool>();
+                }
+                else if (change.Property == IsLightDismissEnabledProperty)
+                {
+                    UpdateLightDismissSubscription();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Helper method to set popup's styling and templated parent.
+        /// </summary>
+        internal void SetPopupParent(Control? newParent)
+        {
+            if (Parent != null && Parent != newParent)
+            {
+                ((ISetLogicalParent)this).SetParent(null);
+            }
+
+            if (Parent == null || PlacementTarget != newParent)
+            {
+                ((ISetLogicalParent)this).SetParent(newParent);
+                TemplatedParent = newParent?.TemplatedParent;
+            }
+        }
+
+        private void UpdateHostPosition(IPopupHost popupHost, Control placementTarget)
+        {
+            // Pointer placement stays at the pointer position from when it was first applied (#22359).
+            if (Placement != PlacementMode.Pointer)
+                _pointerPosition = null;
+            else if (_pointerPosition is null && TopLevel.GetTopLevel(placementTarget) is { } topLevel)
+                _pointerPosition = topLevel.PointToClient(topLevel.LastPointerPosition ?? default);
+
+            popupHost.ConfigurePosition(new PopupPositionRequest(
+                placementTarget,
+                Placement,
+                new Point(HorizontalOffset, VerticalOffset),
+                PlacementAnchor,
+                PlacementGravity,
+                PlacementConstraintAdjustment,
+                PlacementRect ?? new Rect(default, placementTarget.Bounds.Size),
+                CustomPopupPlacementCallback,
+                _pointerPosition));
+        }
+
+        private void UpdateHostSizing(IPopupHost popupHost, TopLevel topLevel, Control placementTarget)
+        {
+            var scaleX = 1.0;
+            var scaleY = 1.0;
+
+            if (InheritsTransform && placementTarget.TransformToVisual(topLevel) is { } m)
+            {
+                scaleX = Math.Sqrt(m.M11 * m.M11 + m.M12 * m.M12);
+                scaleY = Math.Sqrt(m.M21 * m.M21 + m.M22 * m.M22);
+
+                // Ideally we'd only assign a ScaleTransform here when the scale != 1, but there's
+                // an issue with LayoutTransformControl in that it sets its LayoutTransform property
+                // with LocalValue priority in ArrangeOverride in certain cases when LayoutTransform
+                // is null, which breaks TemplateBindings to this property. Offending commit/line:
+                //
+                // https://github.com/AvaloniaUI/Avalonia/commit/6fbe1c2180ef45a940e193f1b4637e64eaab80ed#diff-5344e793df13f462126a8153ef46c44194f244b6890f25501709bae51df97f82R54
+                popupHost.Transform = new ScaleTransform(scaleX, scaleY);
+            }
+            else
+            {
+                popupHost.Transform = null;
+            }
+
+            popupHost.Width = Width * scaleX;
+            popupHost.MinWidth = MinWidth * scaleX;
+            popupHost.MaxWidth = MaxWidth * scaleX;
+            popupHost.Height = Height * scaleY;
+            popupHost.MinHeight = MinHeight * scaleY;
+            popupHost.MaxHeight = MaxHeight * scaleY;
+        }
+
+        private void HandlePositionChange()
+        {
+            if (_openState != null)
+            {
+                UpdateHostPosition(_openState.PopupHost, _openState.PlacementTarget);
+            }
+        }
+
+        /// <inheritdoc />
+        protected override AutomationPeer OnCreateAutomationPeer()
+        {
+            return new PopupAutomationPeer(this);
+        }
+
+        private void UpdateLightDismissSubscription()
+        {
+            if (_openState is null)
+                return;
+
+            IDisposable? subscription = null;
+
+            if (IsLightDismissEnabled &&
+                LightDismissOverlayLayer.GetLightDismissOverlayLayer(_openState.PlacementTarget) is { } dismissLayer)
+            {
+                subscription = new CompositeDisposable(
+                    dismissLayer.Register(OverlayInputPassThroughElement),
+                    SubscribeToEventHandler<LightDismissOverlayLayer, EventHandler<PointerPressedEventArgs>>(
+                        dismissLayer,
+                        PointerPressedDismissOverlay,
+                        (x, handler) => x.PointerPressed += handler,
+                        (x, handler) => x.PointerPressed -= handler));
+            }
+
+            _openState.SetLightDismissSubscription(subscription);
+        }
+
         private static IDisposable SubscribeToEventHandler<T, TEventHandler>(T target, TEventHandler handler, Action<T, TEventHandler> subscribe, Action<T, TEventHandler> unsubscribe)
         {
             subscribe(target, handler);
@@ -527,11 +816,11 @@ namespace Avalonia.Controls.Primitives
             return Disposable.Create((unsubscribe, target, handler), state => state.unsubscribe(state.target, state.handler));
         }
 
-        private void WindowManagerAddShadowHintChanged(IPopupHost host, bool hint)
+        private static void WindowManagerAddShadowHintChanged(IPopupHost host, bool hint)
         {
-            if(host is PopupRoot pr)
+            if (host is PopupRoot pr)
             {
-                pr.PlatformImpl.SetWindowManagerAddShadowHint(hint);
+                pr.WindowManagerAddShadowHint = hint;
             }
         }
 
@@ -585,43 +874,29 @@ namespace Avalonia.Controls.Primitives
             {
                 using (BeginIgnoringIsOpen())
                 {
-                    IsOpen = false;
+                    SetCurrentValue(IsOpenProperty, false);
                 }
 
                 return;
             }
 
+            if (_openState.ParentPopup is { } parentPopup)
+                parentPopup.RemoveOpenedPopup(this);
+            else
+                _openState.TopLevel.RemoveOpenedPopup(this);
+
             _openState.Dispose();
             _openState = null;
+            _pointerPosition = null;
 
             _popupHostChangedHandler?.Invoke(null);
 
             using (BeginIgnoringIsOpen())
             {
-                IsOpen = false;
+                SetCurrentValue(IsOpenProperty, false);
             }
 
             Closed?.Invoke(this, EventArgs.Empty);
-
-            var focusCheck = FocusManager.Instance?.Current;
-
-            // Focus is set to null as part of popup closing, so we only want to
-            // set focus to PlacementTarget if this is the case
-            if (focusCheck == null)
-            {
-                if (PlacementTarget != null)
-                {
-                    FocusManager.Instance?.Focus(PlacementTarget);
-                }
-                else
-                {
-                    var anc = this.FindLogicalAncestorOfType<IControl>();
-                    if (anc != null)
-                    {
-                        FocusManager.Instance?.Focus(anc);
-                    }
-                }
-            }
         }
 
         private void ListenForNonClientClick(RawInputEventArgs e)
@@ -634,23 +909,32 @@ namespace Avalonia.Controls.Primitives
             }
         }
 
-        private void PointerPressedDismissOverlay(object sender, PointerPressedEventArgs e)
+        private void PointerPressedDismissOverlay(object? sender, PointerPressedEventArgs e)
         {
-            if (IsLightDismissEnabled && e.Source is IVisual v && !IsChildOrThis(v))
+            if (IsLightDismissEnabled && e.Source is Visual v && !IsChildOrThis(v))
             {
-                CloseCore();
-
                 if (OverlayDismissEventPassThrough)
                 {
                     PassThroughEvent(e);
                 }
+
+                // Ensure the popup is closed if it was not closed by a pass-through event handler
+                if (IsOpen)
+                {
+                    CloseCore();
+                }
             }
         }
 
-        private void PassThroughEvent(PointerPressedEventArgs e)
+        private void TargetDetached(object? sender, VisualTreeAttachmentEventArgs e)
+        {
+            Close();
+        }
+
+        private static void PassThroughEvent(PointerPressedEventArgs e)
         {
             if (e.Source is LightDismissOverlayLayer layer &&
-                layer.GetVisualRoot() is IInputElement root)
+                layer.GetVisualRoot() is InputElement root)
             {
                 var p = e.GetCurrentPoint(root);
                 var hit = root.InputHitTest(p.Position, x => x != layer);
@@ -664,7 +948,7 @@ namespace Avalonia.Controls.Primitives
             }
         }
 
-        private void RootTemplateApplied(object sender, TemplateAppliedEventArgs e)
+        private void RootTemplateApplied(object? sender, TemplateAppliedEventArgs e)
         {
             if (_openState is null)
             {
@@ -680,41 +964,26 @@ namespace Avalonia.Controls.Primitives
             // If the Popup appears in a control template, then the child controls
             // that appear in the popup host need to have their TemplatedParent
             // properties set.
-            if (TemplatedParent != null && popupHost.Presenter != null)
+            if (TemplatedParent != null && popupHost.Presenter is Control presenter)
             {
-                popupHost.Presenter.ApplyTemplate();
+                presenter.ApplyTemplate();
 
-                var presenterSubscription = popupHost.Presenter.GetObservable(ContentPresenter.ChildProperty)
+                var presenterSubscription = presenter.GetObservable(ContentPresenter.ChildProperty)
                     .Subscribe(SetTemplatedParentAndApplyChildTemplates);
 
                 _openState.SetPresenterSubscription(presenterSubscription);
             }
         }
 
-        private void SetTemplatedParentAndApplyChildTemplates(IControl control)
+        private void SetTemplatedParentAndApplyChildTemplates(Control? control)
         {
             if (control != null)
             {
-                var templatedParent = TemplatedParent;
-
-                if (control.TemplatedParent == null)
-                {
-                    control.SetValue(TemplatedParentProperty, templatedParent);
-                }
-
-                control.ApplyTemplate();
-
-                if (!(control is IPresenter) && control.TemplatedParent == templatedParent)
-                {
-                    foreach (IControl child in control.VisualChildren)
-                    {
-                        SetTemplatedParentAndApplyChildTemplates(child);
-                    }
-                }
+                TemplatedControl.ApplyTemplatedParent(control, TemplatedParent);
             }
         }
 
-        private bool IsChildOrThis(IVisual child)
+        private bool IsChildOrThis(Visual child)
         {
             if (_openState is null)
             {
@@ -723,7 +992,7 @@ namespace Avalonia.Controls.Primitives
 
             var popupHost = _openState.PopupHost;
 
-            IVisual? root = child.VisualRoot;
+            Visual? root = child.VisualRoot as Visual;
             
             while (root is IHostedVisualTreeRoot hostedRoot)
             {
@@ -732,13 +1001,13 @@ namespace Avalonia.Controls.Primitives
                     return true;
                 }
 
-                root = hostedRoot.Host?.VisualRoot;
+                root = hostedRoot.Host?.VisualRoot as Visual;
             }
 
             return false;
         }
         
-        public bool IsInsidePopup(IVisual visual)
+        public bool IsInsidePopup(Visual visual)
         {
             if (_openState is null)
             {
@@ -747,12 +1016,12 @@ namespace Avalonia.Controls.Primitives
 
             var popupHost = _openState.PopupHost;
 
-            return popupHost != null && ((IVisual)popupHost).IsVisualAncestorOf(visual);
+            return ((Visual)popupHost).IsVisualAncestorOf(visual);
         }
 
         public bool IsPointerOverPopup => ((IInputElement?)_openState?.PopupHost)?.IsPointerOver ?? false;
 
-        private void WindowDeactivated(object sender, EventArgs e)
+        private void WindowDeactivated(object? sender, EventArgs e)
         {
             if (IsLightDismissEnabled)
             {
@@ -760,19 +1029,60 @@ namespace Avalonia.Controls.Primitives
             }
         }
 
-        private void ParentClosed(object sender, EventArgs e)
+        private void WindowBaseDeactivated()
         {
             if (IsLightDismissEnabled)
             {
                 Close();
             }
         }
-        
+
+        private void ParentClosed(object? sender, EventArgs e)
+        {
+            if (IsLightDismissEnabled)
+            {
+                Close();
+            }
+        }
+
+        private void TopLevelLostPlatformFocus()
+        {
+            if (IsLightDismissEnabled)
+            {
+                Close();
+            }
+        }
+
+        private void PlacementTargetTransformChanged(Visual v, Matrix? matrix)
+        {
+            if (_openState is not null)
+                UpdateHostSizing(_openState.PopupHost, _openState.TopLevel, _openState.PlacementTarget);
+        }
+
         private void WindowLostFocus()
         {
             if (IsLightDismissEnabled)
                 Close();
         }
+
+        private void WindowPositionChanged(PixelPoint pp) => HandlePositionChange();
+
+        private void PlacementTargetLayoutUpdated(object? src, EventArgs e)
+        {
+            if (_openState is null)
+                return;
+
+            // A LayoutUpdated event is raised for the whole visual tree:
+            // the bounds of the PlacementTarget might not have effectively changed.
+            var newBounds = _openState.PlacementTarget.Bounds;
+            if (newBounds == _openState.LastPlacementTargetBounds)
+                return;
+
+            _openState.LastPlacementTargetBounds = newBounds;
+            UpdateHostPosition(_openState.PopupHost, _openState.PlacementTarget);
+        }
+
+        private void ParentPopupPositionChanged(object? src, PixelPointEventArgs e) => HandlePositionChange();
 
         private IgnoreIsOpenScope BeginIgnoringIsOpen()
         {
@@ -795,19 +1105,54 @@ namespace Avalonia.Controls.Primitives
             }
         }
 
+        internal void AddOpenedPopup(Popup popup) => (_openedPopups ??= new List<Popup>(capacity: 2)).Add(popup);
+
+        internal void RemoveOpenedPopup(Popup popup) => _openedPopups?.Remove(popup);
+
+        private static Popup? FindParentPopup(Visual placementTarget)
+        {
+            foreach (var visual in placementTarget.GetSelfAndVisualAncestors())
+            {
+                if (visual is IPopupHost)
+                    return (visual as StyledElement)?.Parent as Popup;
+            }
+
+            return null;
+        }
+
         private class PopupOpenState : IDisposable
         {
             private readonly IDisposable _cleanup;
             private IDisposable? _presenterCleanup;
+            private IDisposable? _lightDismissCleanup;
+            private Control _placementTarget;
 
-            public PopupOpenState(TopLevel topLevel, IPopupHost popupHost, IDisposable cleanup)
+            public PopupOpenState(Control placementTarget, TopLevel topLevel, IPopupHost popupHost, IDisposable cleanup,
+                Popup? parentPopup)
             {
+                PlacementTarget = placementTarget;
                 TopLevel = topLevel;
+                ParentPopup = parentPopup;
                 PopupHost = popupHost;
                 _cleanup = cleanup;
             }
 
             public TopLevel TopLevel { get; }
+
+            public Popup? ParentPopup { get; }
+
+            public Control PlacementTarget
+            {
+                get => _placementTarget;
+                [MemberNotNull(nameof(_placementTarget))]
+                set
+                {
+                    _placementTarget = value;
+                    LastPlacementTargetBounds = value.Bounds;
+                }
+            }
+
+            public Rect LastPlacementTargetBounds { get; set; }
 
             public IPopupHost PopupHost { get; }
 
@@ -818,9 +1163,17 @@ namespace Avalonia.Controls.Primitives
                 _presenterCleanup = presenterCleanup;
             }
 
+            public void SetLightDismissSubscription(IDisposable? lightDismissCleanup)
+            {
+                _lightDismissCleanup?.Dispose();
+
+                _lightDismissCleanup = lightDismissCleanup;
+            }
+
             public void Dispose()
             {
                 _presenterCleanup?.Dispose();
+                _lightDismissCleanup?.Dispose();
 
                 _cleanup.Dispose();
             }

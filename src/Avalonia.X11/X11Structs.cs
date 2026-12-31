@@ -32,7 +32,9 @@ using System.Collections;
 using System.Drawing;
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Diagnostics.CodeAnalysis;
 // ReSharper disable FieldCanBeMadeReadOnly.Global
 // ReSharper disable IdentifierTypo
 // ReSharper disable MemberCanBePrivate.Global
@@ -545,7 +547,7 @@ namespace Avalonia.X11 {
         {
             if (data == null)
                 throw new InvalidOperationException();
-            return *(T*)data;
+            return Unsafe.ReadUnaligned<T>(data);
         }
     }
 
@@ -653,17 +655,18 @@ namespace Avalonia.X11 {
 					return type.ToString ();
 			}
 		}
-		
+
+        [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = TrimmingMessages.IgnoreNativeAotSupressWarningMessage)]
 		public static string ToString (object ev)
 		{
 			string result = string.Empty;
 			Type type = ev.GetType ();
 			FieldInfo [] fields = type.GetFields (System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance);
 			for (int i = 0; i < fields.Length; i++) {
-				if (result != string.Empty) {
+				if (!string.IsNullOrEmpty(result)) {
 					result += ", ";
 				}
-				object value = fields [i].GetValue (ev);
+				var value = fields [i].GetValue(ev);
 				result += fields [i].Name + "=" + (value == null ? "<null>" : value.ToString ());
 			}
 			return type.Name + " (" + result + ")";
@@ -734,7 +737,8 @@ namespace Avalonia.X11 {
 		InputOnly	= 2
 	}
 
-	internal enum XEventName {
+	internal enum XEventName 
+    {
 		KeyPress                = 2,
 		KeyRelease              = 3,
 		ButtonPress             = 4,
@@ -769,7 +773,7 @@ namespace Avalonia.X11 {
 		ClientMessage		= 33,
 		MappingNotify		= 34,
         GenericEvent = 35,
-		LASTEvent
+        LASTEvent
 	}
 
 	[Flags]
@@ -1106,7 +1110,7 @@ namespace Avalonia.X11 {
 
 		public override string ToString ()
 		{
-			return string.Format("MotifWmHints <flags={0}, functions={1}, decorations={2}, input_mode={3}, status={4}", (MotifFlags) flags.ToInt32 (), (MotifFunctions) functions.ToInt32 (), (MotifDecorations) decorations.ToInt32 (), (MotifInputMode) input_mode.ToInt32 (), status.ToInt32 ());
+			return $"MotifWmHints <flags={(MotifFlags)flags.ToInt32()}, functions={(MotifFunctions)functions.ToInt32()}, decorations={(MotifDecorations)decorations.ToInt32()}, input_mode={(MotifInputMode)input_mode.ToInt32()}, status={status.ToInt32()}";
 		}
 	}
 
@@ -1704,8 +1708,7 @@ namespace Avalonia.X11 {
 
 		public override string ToString ()
 		{
-			return string.Format ("XCursorImage (version: {0}, size: {1}, width: {2}, height: {3}, xhot: {4}, yhot: {5}, delay: {6}, pixels: {7}", 
-				version, size, width, height, xhot, yhot, delay, pixels);
+			return $"XCursorImage (version: {version}, size: {size}, width: {width}, height: {height}, xhot: {xhot}, yhot: {yhot}, delay: {delay}, pixels: {pixels}";
 		}
 	} ;
 
@@ -1748,8 +1751,7 @@ namespace Avalonia.X11 {
 	{
 		public IntPtr client_data;
 		public XIMProc callback;
-		[NonSerialized]
-		GCHandle gch;
+		[NonSerialized] private GCHandle gch;
 
 		public XIMCallback (IntPtr clientData, XIMProc proc)
 		{
@@ -1765,7 +1767,9 @@ namespace Avalonia.X11 {
 	}
     
     [StructLayout(LayoutKind.Sequential)]
-    public unsafe struct XImage
+#pragma warning disable CA1815 // Override equals and operator equals on value types
+    internal unsafe struct XImage
+#pragma warning restore CA1815 // Override equals and operator equals on value types
     {
         public int width, height; /* size of image */
         public int xoffset; /* number of pixels offset in X direction */
@@ -1796,7 +1800,7 @@ namespace Avalonia.X11 {
         internal IntPtr green_mask;
         internal IntPtr blue_mask;
         internal int colormap_size;
-        internal int bits_per_rgb;		
+        internal int bits_per_rgb;
     }
 	
 	internal enum XIMFeedback
@@ -1891,8 +1895,8 @@ namespace Avalonia.X11 {
 		public const string XNSpotLocation = "spotLocation";
 		public const string XNFontSet = "fontSet";
 	}
-	
-    unsafe struct XRRMonitorInfo {
+
+    internal unsafe struct XRRMonitorInfo {
         public IntPtr Name;
         public int Primary;
         public int Automatic;
@@ -1904,5 +1908,120 @@ namespace Avalonia.X11 {
         public int MWidth;
         public int MHeight;
         public IntPtr* Outputs;
-    } 
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct XShmSegmentInfo
+    {
+        public UIntPtr shmseg; /* resource id (XID == unsigned long) */
+        public int shmid; /* kernel id */
+        public IntPtr shmaddr; /* address in client */
+        public int readOnly; /* how the server should attach it */
+
+        public override string ToString()
+        {
+            return
+                $"XShmSegmentInfo {{ shmseg = {shmseg}, shmid = {shmid}, shmaddr = {shmaddr:X}, readOnly = {readOnly} }}";
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct XShmCompletionEvent
+    {
+        public XEventName type; /* of event */
+        public UIntPtr serial; /* # of last request processed by server */
+        public int send_event; /* true if this came from a SendEvent request */
+        public IntPtr display; /* Display the event was read from */
+        public IntPtr drawable; /* drawable of request */
+
+        public int major_code; /* Know as ShmReqCode, the expected value is MIT-SHM 130 */
+        public int minor_code; /* Know as X_ShmPutImage, the expected value is X_ShmPutImage 3*/
+        public UIntPtr shmseg; /* the ShmSeg used in the request */
+        public UIntPtr offset; /* the offset into ShmSeg used in the request */
+    }
+
+    internal unsafe struct XRRScreenResources
+    {
+	    public long timestamp;
+	    public long configTimestamp;
+	    public int ncrtc;
+	    public IntPtr crtcs;
+	    public int noutput;
+	    public  IntPtr* outputs;
+	    public int nmode;
+	    public XRRModeInfo* modes;
+    }
+
+    [Flags]
+    enum RRModeFlags : ulong
+    {
+	    RR_HSyncPositive = 0x00000001,
+	    RR_HSyncNegative = 0x00000002,
+	    RR_VSyncPositive = 0x00000004,
+	    RR_VSyncNegative = 0x00000008,
+	    RR_Interlace = 0x00000010,
+	    RR_DoubleScan = 0x00000020,
+	    RR_CSync = 0x00000040,
+	    RR_CSyncPositive = 0x00000080,
+	    RR_CSyncNegative = 0x00000100,
+	    RR_HSkewPresent = 0x00000200,
+	    RR_BCast = 0x00000400,
+	    RR_PixelMultiplex = 0x00000800,
+	    RR_DoubleClock = 0x00001000,
+	    RR_ClockDivideBy2 = 0x00002000,
+    }
+
+    internal unsafe struct XRRModeInfo
+    {
+	    public IntPtr id;
+	    public uint width;
+	    public uint height;
+	    public ulong dotClock;
+	    public uint hSyncStart;
+	    public uint hSyncEnd;
+	    public uint hTotal;
+	    public uint hSkew;
+	    public uint vSyncStart;
+	    public uint vSyncEnd;
+	    public uint vTotal;
+	    public byte* name;
+	    public uint nameLength;
+	    public RRModeFlags modeFlags;
+    }
+
+    internal unsafe struct XRROutputInfo
+    {
+	    public long timestamp;
+	    public IntPtr crtc;
+	    public char* name;
+	    public int nameLen;
+	    public long mm_width;
+	    public long mm_height;
+	    public ushort connection;
+	    public ushort subpixel_order;
+	    public int ncrtc;
+	    public IntPtr* crtcs;
+	    public int nclone;
+	    public IntPtr* clones;
+	    public int nmode;
+	    public int npreferred;
+	    public IntPtr* modes;
+    }
+
+    internal unsafe struct XRRCrtcInfo
+    {
+	    public ulong timestamp;
+	    public int x, y;
+	    public uint width, height;
+	    public IntPtr mode;
+	    public ushort rotation;
+	    public int noutput;
+	    public IntPtr* outputs;
+	    public ushort rotations;
+	    public int npossible;
+	    public IntPtr* possible;
+    }
+
+
+
 }

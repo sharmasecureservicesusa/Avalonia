@@ -3,6 +3,7 @@
 // 
 // Licensed to The Avalonia Project under MIT License, courtesy of The .NET Foundation.
 
+using System;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Utilities;
@@ -11,6 +12,48 @@ using static System.Math;
 
 namespace Avalonia.Controls
 {
+    public enum WrapPanelItemsAlignment
+    {
+        /// <summary>
+        /// Items are laid out so the first one in each column/row touches the top/left of the panel.
+        /// </summary>
+        Start,
+
+        /// <summary>
+        /// Items are laid out so that each column/row is centred vertically/horizontally within the panel.
+        /// </summary>
+        Center,
+
+        /// <summary>
+        /// Items are laid out so the last one in each column/row touches the bottom/right of the panel.
+        /// </summary>
+        End,
+
+        /// <summary>
+        /// Items are laid out with equal spacing between them within each column/row.
+        /// </summary>
+        /// <remarks>
+        /// <see cref="WrapPanel.ItemSpacing"/> becomes the minimum spacing between items.
+        /// </remarks>
+        Justify,
+
+        /// <summary>
+        /// Items are stretched evenly to fill the entire height/width of each column/row (last column/row excluded).
+        /// </summary>
+        /// <remarks>
+        /// <see cref="WrapPanel.ItemWidth"/> or <see cref="WrapPanel.ItemHeight"/> becomes the minimum size of items.
+        /// </remarks>
+        Stretch,
+
+        /// <summary>
+        /// Items are stretched evenly to fill the entire height/width of each column/row.
+        /// </summary>
+        /// <remarks>
+        /// <see cref="WrapPanel.ItemWidth"/> or <see cref="WrapPanel.ItemHeight"/> becomes the minimum size of items.
+        /// </remarks>
+        StretchAll
+    }
+
     /// <summary>
     /// Positions child elements in sequential position from left to right, 
     /// breaking content to the next line at the edge of the containing box. 
@@ -20,10 +63,28 @@ namespace Avalonia.Controls
     public class WrapPanel : Panel, INavigableContainer
     {
         /// <summary>
+        /// Defines the <see cref="ItemSpacing"/> dependency property.
+        /// </summary>
+        public static readonly StyledProperty<double> ItemSpacingProperty =
+            AvaloniaProperty.Register<WrapPanel, double>(nameof(ItemSpacing));
+
+        /// <summary>
+        /// Defines the <see cref="LineSpacing"/> dependency property.
+        /// </summary>
+        public static readonly StyledProperty<double> LineSpacingProperty =
+            AvaloniaProperty.Register<WrapPanel, double>(nameof(LineSpacing));
+
+        /// <summary>
         /// Defines the <see cref="Orientation"/> property.
         /// </summary>
         public static readonly StyledProperty<Orientation> OrientationProperty =
             AvaloniaProperty.Register<WrapPanel, Orientation>(nameof(Orientation), defaultValue: Orientation.Horizontal);
+
+        /// <summary>
+        /// Defines the <see cref="ItemsAlignment"/> property.
+        /// </summary>
+        public static readonly StyledProperty<WrapPanelItemsAlignment> ItemsAlignmentProperty =
+            AvaloniaProperty.Register<WrapPanel, WrapPanelItemsAlignment>(nameof(ItemsAlignment), defaultValue: WrapPanelItemsAlignment.Start);
 
         /// <summary>
         /// Defines the <see cref="ItemWidth"/> property.
@@ -42,16 +103,44 @@ namespace Avalonia.Controls
         /// </summary>
         static WrapPanel()
         {
-            AffectsMeasure<WrapPanel>(OrientationProperty, ItemWidthProperty, ItemHeightProperty);
+            AffectsMeasure<WrapPanel>(ItemSpacingProperty, LineSpacingProperty, OrientationProperty, ItemWidthProperty, ItemHeightProperty);
+            AffectsArrange<WrapPanel>(ItemsAlignmentProperty);
         }
 
         /// <summary>
-        /// Gets or sets the orientation in which child controls will be layed out.
+        /// Gets or sets the spacing between items.
+        /// </summary>
+        public double ItemSpacing
+        {
+            get => GetValue(ItemSpacingProperty);
+            set => SetValue(ItemSpacingProperty, value);
+        }
+
+        /// <summary>
+        /// Gets or sets the spacing between lines.
+        /// </summary>
+        public double LineSpacing
+        {
+            get => GetValue(LineSpacingProperty);
+            set => SetValue(LineSpacingProperty, value);
+        }
+
+        /// <summary>
+        /// Gets or sets the orientation in which child controls will be laid out.
         /// </summary>
         public Orientation Orientation
         {
-            get { return GetValue(OrientationProperty); }
-            set { SetValue(OrientationProperty, value); }
+            get => GetValue(OrientationProperty);
+            set => SetValue(OrientationProperty, value);
+        }
+
+        /// <summary>
+        /// Gets or sets the alignment of items in the WrapPanel.
+        /// </summary>
+        public WrapPanelItemsAlignment ItemsAlignment
+        {
+            get => GetValue(ItemsAlignmentProperty);
+            set => SetValue(ItemsAlignmentProperty, value);
         }
 
         /// <summary>
@@ -59,8 +148,8 @@ namespace Avalonia.Controls
         /// </summary>
         public double ItemWidth
         {
-            get { return GetValue(ItemWidthProperty); }
-            set { SetValue(ItemWidthProperty, value); }
+            get => GetValue(ItemWidthProperty);
+            set => SetValue(ItemWidthProperty, value);
         }
 
         /// <summary>
@@ -68,8 +157,8 @@ namespace Avalonia.Controls
         /// </summary>
         public double ItemHeight
         {
-            get { return GetValue(ItemHeightProperty); }
-            set { SetValue(ItemHeightProperty, value); }
+            get => GetValue(ItemHeightProperty);
+            set => SetValue(ItemHeightProperty, value);
         }
 
         /// <summary>
@@ -79,12 +168,12 @@ namespace Avalonia.Controls
         /// <param name="from">The control from which movement begins.</param>
         /// <param name="wrap">Whether to wrap around when the first or last item is reached.</param>
         /// <returns>The control.</returns>
-        IInputElement INavigableContainer.GetControl(NavigationDirection direction, IInputElement from, bool wrap)
+        IInputElement? INavigableContainer.GetControl(NavigationDirection direction, IInputElement? from, bool wrap)
         {
             var orientation = Orientation;
             var children = Children;
             bool horiz = orientation == Orientation.Horizontal;
-            int index = Children.IndexOf((IControl)from);
+            int index = from is not null ? Children.IndexOf((Control)from) : -1;
 
             switch (direction)
             {
@@ -118,10 +207,8 @@ namespace Avalonia.Controls
             {
                 return children[index];
             }
-            else
-            {
-                return null;
-            }
+
+            return null;
         }
 
         /// <inheritdoc/>
@@ -129,6 +216,8 @@ namespace Avalonia.Controls
         {
             double itemWidth = ItemWidth;
             double itemHeight = ItemHeight;
+            double itemSpacing = ItemSpacing;
+            double lineSpacing = LineSpacing;
             var orientation = Orientation;
             var children = Children;
             var curLineSize = new UVSize(orientation);
@@ -136,50 +225,58 @@ namespace Avalonia.Controls
             var uvConstraint = new UVSize(orientation, constraint.Width, constraint.Height);
             bool itemWidthSet = !double.IsNaN(itemWidth);
             bool itemHeightSet = !double.IsNaN(itemHeight);
+            bool itemExists = false;
+            bool lineExists = false;
+            var itemsAlignment = ItemsAlignment;
+            var useLayoutRounding = UseLayoutRounding;
+            // If we have infinite space on the U axis, we always use Start alignment to avoid strange behavior
+            if (uvConstraint.U is double.PositiveInfinity)
+                itemsAlignment = WrapPanelItemsAlignment.Start;
+            // Justify/StretchAll need to measure with the full constraint on the U axis
+            if (itemsAlignment is WrapPanelItemsAlignment.Justify or WrapPanelItemsAlignment.StretchAll)
+                panelSize.U = uvConstraint.U;
 
             var childConstraint = new Size(
                 itemWidthSet ? itemWidth : constraint.Width,
                 itemHeightSet ? itemHeight : constraint.Height);
-            
-            for (int i = 0, count = children.Count; i < count; i++)
+
+            for (int i = 0, count = children.Count; i < count; ++i)
             {
                 var child = children[i];
-                if (child != null)
+                // Flow passes its own constraint to children
+                child.Measure(childConstraint);
+
+                var childSize = new UVSize(orientation,
+                    itemWidthSet ? itemWidth : child.DesiredSize.Width,
+                    itemHeightSet ? itemHeight : child.DesiredSize.Height);
+
+                var nextSpacing = itemExists && child.IsVisible ? itemSpacing : 0;
+                if (GreaterThan(useLayoutRounding, curLineSize.U + childSize.U + nextSpacing, uvConstraint.U)) // Need to switch to another line
                 {
-                    // Flow passes its own constraint to children
-                    child.Measure(childConstraint);
+                    panelSize.U = Max(curLineSize.U, panelSize.U);
+                    panelSize.V += curLineSize.V + (lineExists ? lineSpacing : 0);
+                    curLineSize = childSize;
 
-                    // This is the size of the child in UV space
-                    var sz = new UVSize(orientation,
-                        itemWidthSet ? itemWidth : child.DesiredSize.Width,
-                        itemHeightSet ? itemHeight : child.DesiredSize.Height);
+                    itemExists = child.IsVisible;
+                    lineExists = true;
+                }
+                else // Continue to accumulate a line
+                {
+                    curLineSize.U += childSize.U + nextSpacing;
+                    curLineSize.V = Max(childSize.V, curLineSize.V);
 
-                    if (MathUtilities.GreaterThan(curLineSize.U + sz.U, uvConstraint.U)) // Need to switch to another line
-                    {
-                        panelSize.U = Max(curLineSize.U, panelSize.U);
-                        panelSize.V += curLineSize.V;
-                        curLineSize = sz;
-
-                        if (MathUtilities.GreaterThan(sz.U, uvConstraint.U)) // The element is wider then the constraint - give it a separate line                    
-                        {
-                            panelSize.U = Max(sz.U, panelSize.U);
-                            panelSize.V += sz.V;
-                            curLineSize = new UVSize(orientation);
-                        }
-                    }
-                    else // Continue to accumulate a line
-                    {
-                        curLineSize.U += sz.U;
-                        curLineSize.V = Max(sz.V, curLineSize.V);
-                    }
+                    itemExists |= child.IsVisible; // keep true
                 }
             }
 
+            // Stretch needs to measure with the full constraint on the U axis if there are multiple lines
+            if (lineExists && itemsAlignment is WrapPanelItemsAlignment.Stretch)
+                panelSize.U = uvConstraint.U;
+
             // The last line size, if any should be added
             panelSize.U = Max(curLineSize.U, panelSize.U);
-            panelSize.V += curLineSize.V;
+            panelSize.V += curLineSize.V + (lineExists ? lineSpacing : 0);
 
-            // Go from UV space to W/H space
             return new Size(panelSize.Width, panelSize.Height);
         }
 
@@ -188,82 +285,136 @@ namespace Avalonia.Controls
         {
             double itemWidth = ItemWidth;
             double itemHeight = ItemHeight;
+            double itemSpacing = ItemSpacing;
+            double lineSpacing = LineSpacing;
             var orientation = Orientation;
+            bool isHorizontal = orientation == Orientation.Horizontal;
             var children = Children;
             int firstInLine = 0;
             double accumulatedV = 0;
-            double itemU = orientation == Orientation.Horizontal ? itemWidth : itemHeight;
+            double itemU = isHorizontal ? itemWidth : itemHeight;
             var curLineSize = new UVSize(orientation);
             var uvFinalSize = new UVSize(orientation, finalSize.Width, finalSize.Height);
             bool itemWidthSet = !double.IsNaN(itemWidth);
             bool itemHeightSet = !double.IsNaN(itemHeight);
-            bool useItemU = orientation == Orientation.Horizontal ? itemWidthSet : itemHeightSet;
+            bool itemExists = false;
+            bool lineExists = false;
+            var itemsAlignment = ItemsAlignment;
+            var useLayoutRounding = UseLayoutRounding;
+            // If we have infinite space on the U axis, we always use Start alignment to avoid strange behavior
+            if (uvFinalSize.U is double.PositiveInfinity)
+                itemsAlignment = WrapPanelItemsAlignment.Start;
 
-            for (int i = 0; i < children.Count; i++)
+            for (int i = 0; i < children.Count; ++i)
             {
                 var child = children[i];
-                if (child != null)
+                var childSize = new UVSize(orientation,
+                    itemWidthSet ? itemWidth : child.DesiredSize.Width,
+                    itemHeightSet ? itemHeight : child.DesiredSize.Height);
+
+                var nextSpacing = itemExists && child.IsVisible ? itemSpacing : 0;
+                if (GreaterThan(useLayoutRounding, curLineSize.U + childSize.U + nextSpacing, uvFinalSize.U)) // Need to switch to another line
                 {
-                    var sz = new UVSize(orientation,
-                        itemWidthSet ? itemWidth : child.DesiredSize.Width,
-                        itemHeightSet ? itemHeight : child.DesiredSize.Height);
+                    accumulatedV += lineExists ? lineSpacing : 0; // add spacing to arrange line first
+                    ArrangeLine(curLineSize.V, firstInLine, i);
+                    accumulatedV += curLineSize.V; // add the height of the line just arranged
+                    curLineSize = childSize;
 
-                    if (MathUtilities.GreaterThan(curLineSize.U + sz.U, uvFinalSize.U)) // Need to switch to another line
-                    {
-                        ArrangeLine(accumulatedV, curLineSize.V, firstInLine, i, useItemU, itemU);
+                    firstInLine = i;
 
-                        accumulatedV += curLineSize.V;
-                        curLineSize = sz;
+                    itemExists = child.IsVisible;
+                    lineExists = true;
+                }
+                else // Continue to accumulate a line
+                {
+                    curLineSize.U += childSize.U + nextSpacing;
+                    curLineSize.V = Max(childSize.V, curLineSize.V);
 
-                        if (MathUtilities.GreaterThan(sz.U, uvFinalSize.U)) // The element is wider then the constraint - give it a separate line                    
-                        {
-                            // Switch to next line which only contain one element
-                            ArrangeLine(accumulatedV, sz.V, i, ++i, useItemU, itemU);
-
-                            accumulatedV += sz.V;
-                            curLineSize = new UVSize(orientation);
-                        }
-                        firstInLine = i;
-                    }
-                    else // Continue to accumulate a line
-                    {
-                        curLineSize.U += sz.U;
-                        curLineSize.V = Max(sz.V, curLineSize.V);
-                    }
+                    itemExists |= child.IsVisible; // keep true
                 }
             }
 
             // Arrange the last line, if any
             if (firstInLine < children.Count)
             {
-                ArrangeLine(accumulatedV, curLineSize.V, firstInLine, children.Count, useItemU, itemU);
+                accumulatedV += lineExists ? lineSpacing : 0; // add spacing to arrange line first
+                ArrangeLine(curLineSize.V, firstInLine, children.Count);
             }
 
             return finalSize;
+
+            void ArrangeLine(double lineV, int start, int endExcluded)
+            {
+                bool useItemU = isHorizontal ? itemWidthSet : itemHeightSet;
+                double u = 0d;
+                var spacing = itemSpacing;
+                // Count of spacings between items
+                var spacingCount = -1;
+                double totalU = 0d;
+                double stretchRatio = 1d;
+                var lineItemsAlignment = itemsAlignment;
+                if (itemsAlignment is WrapPanelItemsAlignment.Stretch && endExcluded == children.Count)
+                    // Don't stretch the last line
+                    lineItemsAlignment = WrapPanelItemsAlignment.Start;
+
+                if (lineItemsAlignment is not WrapPanelItemsAlignment.Start)
+                {
+                    for (int i = start; i < endExcluded; ++i)
+                    {
+                        totalU += GetChildU(i);
+                        if (children[i].IsVisible)
+                            ++spacingCount;
+                    }
+                }
+
+                switch (lineItemsAlignment)
+                {
+                    case WrapPanelItemsAlignment.Start:
+                        break;
+                    case WrapPanelItemsAlignment.Center:
+                        totalU += spacing * spacingCount;
+                        u = (uvFinalSize.U - totalU) / 2;
+                        break;
+                    case WrapPanelItemsAlignment.End:
+                        totalU += spacing * spacingCount;
+                        u = uvFinalSize.U - totalU;
+                        break;
+                    case WrapPanelItemsAlignment.Justify:
+                        var totalSpacing = Max(uvFinalSize.U - totalU, 0);
+                        if (spacingCount > 0)
+                            spacing = totalSpacing / spacingCount;
+                        break;
+                    case WrapPanelItemsAlignment.Stretch or WrapPanelItemsAlignment.StretchAll:
+                        if (!MathUtilities.IsZero(totalU))
+                        {
+                            var finalUWithoutSpacing = Max(uvFinalSize.U - spacing * spacingCount, 0);
+                            stretchRatio = finalUWithoutSpacing / totalU;
+                        }
+                        break;
+                    default:
+                        throw new ArgumentOutOfRangeException(nameof(ItemsAlignment), itemsAlignment, null);
+                }
+
+                for (int i = start; i < endExcluded; ++i)
+                {
+                    double layoutSlotU = GetChildU(i) * stretchRatio;
+                    children[i].Arrange(isHorizontal ?
+                        new Rect(u, accumulatedV, layoutSlotU, lineV) :
+                        new Rect(accumulatedV, u, lineV, layoutSlotU));
+                    u += layoutSlotU + (children[i].IsVisible ? spacing : 0);
+                }
+
+                return;
+                double GetChildU(int i) => useItemU ? itemU :
+                    isHorizontal ? children[i].DesiredSize.Width : children[i].DesiredSize.Height;
+            }
         }
 
-        private void ArrangeLine(double v, double lineV, int start, int end, bool useItemU, double itemU)
+        private static bool GreaterThan(bool useLayoutRounding, double value1, double value2)
         {
-            var orientation = Orientation;
-            var children = Children;
-            double u = 0;
-            bool isHorizontal = orientation == Orientation.Horizontal;
-
-            for (int i = start; i < end; i++)
-            {
-                var child = children[i];
-                if (child != null)
-                {
-                    var childSize = new UVSize(orientation, child.DesiredSize.Width, child.DesiredSize.Height);
-                    double layoutSlotU = useItemU ? itemU : childSize.U;
-                    child.Arrange(new Rect(
-                        isHorizontal ? u : v,
-                        isHorizontal ? v : u,
-                        isHorizontal ? layoutSlotU : lineV,
-                        isHorizontal ? lineV : layoutSlotU));
-                    u += layoutSlotU;
-                }
-            }
+            return useLayoutRounding
+                ? value1 > value2 && value1 - value2 > LayoutHelper.LayoutEpsilon
+                : MathUtilities.GreaterThan(value1, value2);
         }
 
         private struct UVSize
@@ -288,14 +439,16 @@ namespace Avalonia.Controls
 
             internal double Width
             {
-                get { return _orientation == Orientation.Horizontal ? U : V; }
+                get => _orientation == Orientation.Horizontal ? U : V;
                 set { if (_orientation == Orientation.Horizontal) U = value; else V = value; }
             }
+
             internal double Height
             {
-                get { return _orientation == Orientation.Horizontal ? V : U; }
+                get => _orientation == Orientation.Horizontal ? V : U;
                 set { if (_orientation == Orientation.Horizontal) V = value; else U = value; }
             }
         }
+
     }
 }

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Reactive.Linq;
 using Avalonia.Data;
 using Avalonia.Data.Core.Plugins;
 using Avalonia.UnitTests;
@@ -8,7 +7,7 @@ using Xunit;
 
 namespace Avalonia.Base.UnitTests.Data.Core.Plugins
 {
-    public class ExceptionValidationPluginTests
+    public class ExceptionValidationPluginTests : ScopedTestBase
     {
         [Fact]
         public void Produces_BindingNotifications()
@@ -16,9 +15,10 @@ namespace Avalonia.Base.UnitTests.Data.Core.Plugins
             var inpcAccessorPlugin = new InpcPropertyAccessorPlugin();
             var validatorPlugin = new ExceptionValidationPlugin();
             var data = new Data();
-            var accessor = inpcAccessorPlugin.Start(new WeakReference<object>(data), nameof(data.MustBePositive));
-            var validator = validatorPlugin.Start(new WeakReference<object>(data), nameof(data.MustBePositive), accessor);
-            var result = new List<object>();
+            var accessor = inpcAccessorPlugin.Start(new WeakReference<object?>(data), nameof(data.MustBePositive));
+            Assert.NotNull(accessor);
+            var validator = validatorPlugin.Start(new WeakReference<object?>(data), nameof(data.MustBePositive), accessor);
+            var result = new List<object?>();
 
             validator.Subscribe(x => result.Add(x));
             validator.SetValue(5, BindingPriority.LocalValue);

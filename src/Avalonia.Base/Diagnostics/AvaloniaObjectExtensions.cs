@@ -1,6 +1,3 @@
-using System;
-using Avalonia.Data;
-
 namespace Avalonia.Diagnostics
 {
     /// <summary>
@@ -20,6 +17,15 @@ namespace Avalonia.Diagnostics
         public static AvaloniaPropertyValue GetDiagnostic(this AvaloniaObject o, AvaloniaProperty property)
         {
             return o.GetDiagnosticInternal(property);
+        }
+
+        /// <summary>
+        /// Gets a value store diagnostics for a <see cref="AvaloniaObject"/>.
+        /// </summary>
+        /// <param name="avaloniaObject">The avalonia object.</param>
+        public static ValueStoreDiagnostic GetValueStoreDiagnostic(this AvaloniaObject avaloniaObject)
+        {
+            return avaloniaObject.GetValueStore().GetStoreDiagnostic();
         }
     }
 }

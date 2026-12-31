@@ -1,7 +1,7 @@
 ﻿using System;
-using Avalonia.Controls;
 using ControlCatalog;
 using Avalonia;
+using Avalonia.Win32.Interoperability;
 
 namespace WindowsInteropTest
 {
@@ -15,8 +15,13 @@ namespace WindowsInteropTest
         {
             System.Windows.Forms.Application.EnableVisualStyles();
             System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
-            AppBuilder.Configure<App>().UseWin32().UseDirect2D1().SetupWithoutStarting();
-            System.Windows.Forms.Application.Run(new SelectorForm());
+            System.Windows.Forms.Application.AddMessageFilter(new WinFormsAvaloniaMessageFilter());
+            AppBuilder.Configure<App>()
+                .UseWin32()
+                .UseSkia()
+                .UseHarfBuzz()
+                .SetupWithoutStarting();
+            System.Windows.Forms.Application.Run(new EmbedToWinFormsDemo());
         }
     }
 }

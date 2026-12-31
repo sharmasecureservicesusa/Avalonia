@@ -1,15 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Linq;
 using System.Reactive.Linq;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Templates;
 using Avalonia.Data;
 using Avalonia.LogicalTree;
+using Avalonia.Styling;
 using Avalonia.UnitTests;
 using Avalonia.VisualTree;
-using Moq;
 using Xunit;
 
 namespace Avalonia.Controls.UnitTests.Presenters
@@ -17,17 +16,19 @@ namespace Avalonia.Controls.UnitTests.Presenters
     /// <summary>
     /// Tests for ContentControls that are hosted in a control template.
     /// </summary>
-    public class ContentPresenterTests_InTemplate
+    public class ContentPresenterTests_InTemplate : ScopedTestBase
     {
         [Fact]
         public void Should_Register_With_Host_When_TemplatedParent_Set()
         {
-            var host = new Mock<IContentPresenterHost>();
-            var target = new ContentPresenter();
+            var host = new ContentControl();
+            var target = new ContentPresenter { Name = "PART_ContentPresenter" };
 
-            target.SetValue(Control.TemplatedParentProperty, host.Object);
+            Assert.Null(host.Presenter);
 
-            host.Verify(x => x.RegisterContentPresenter(target));
+            target.TemplatedParent = host;
+
+            Assert.Same(target, host.Presenter);
         }
 
         [Fact]
@@ -84,6 +85,7 @@ namespace Avalonia.Controls.UnitTests.Presenters
             target.Content = "Foo";
 
             var child = target.Child;
+            Assert.NotNull(child);
             Assert.Equal(parent, child.GetLogicalParent());
             Assert.Equal(new[] { child }, parent.GetLogicalChildren());
         }
@@ -96,6 +98,7 @@ namespace Avalonia.Controls.UnitTests.Presenters
             target.Content = "Foo";
 
             var child = target.Child;
+            Assert.NotNull(child);
             Assert.Equal(target, child.GetVisualParent());
             Assert.Equal(new[] { child }, target.GetVisualChildren());
         }
@@ -288,9 +291,9 @@ namespace Avalonia.Controls.UnitTests.Presenters
             var canvas = new Canvas();
             var (target, host) = CreateTarget();
             var viewModel = new TestViewModel { Content = "foo" };
-            var dataContexts = new List<object>();
+            var dataContexts = new List<object?>();
 
-            target.Bind(ContentPresenter.ContentProperty, (IBinding)new TemplateBinding(ContentControl.ContentProperty));
+            target.Bind(ContentPresenter.ContentProperty, (BindingBase)new TemplateBinding(ContentControl.ContentProperty));
             canvas.GetObservable(ContentPresenter.DataContextProperty).Subscribe(x => dataContexts.Add(x));
 
             host.DataTemplates.Add(new FuncDataTemplate<string>((_, __) => canvas));
@@ -301,7 +304,7 @@ namespace Avalonia.Controls.UnitTests.Presenters
 
             viewModel.Content = 42;
 
-            Assert.Equal(new object[]
+            Assert.Equal(new object?[]
             {
                 null,
                 "foo",
@@ -322,7 +325,7 @@ namespace Avalonia.Controls.UnitTests.Presenters
             Assert.Same(logicalParent, child.Parent);
 
             // InheritanceParent is exposed via StylingParent.
-            Assert.Same(target, ((IStyledElement)child).StylingParent);
+            Assert.Same(target, ((IStyleHost)child).StylingParent);
         }
 
         [Fact]
@@ -337,7 +340,7 @@ namespace Avalonia.Controls.UnitTests.Presenters
             target.Content = null;
 
             // InheritanceParent is exposed via StylingParent.
-            Assert.Same(logicalParent, ((IStyledElement)child).StylingParent);
+            Assert.Same(logicalParent, ((IStyleHost)child).StylingParent);
         }
 
         [Fact]
@@ -353,7 +356,30 @@ namespace Avalonia.Controls.UnitTests.Presenters
             Assert.Null(target.Host);
         }
 
-        (ContentPresenter presenter, ContentControl templatedParent) CreateTarget()
+        [Fact]
+        public void Content_Should_Become_DataContext_When_ControlTemplate_Is_Not_Null()
+        {
+            var (target, _) = CreateTarget();
+
+            var textBlock = new TextBlock
+            {
+                [!TextBlock.TextProperty] = new Binding("Name"),
+            };
+
+            var canvas = new Canvas()
+            {
+                Name = "Canvas"
+            };
+
+            target.ContentTemplate = new FuncDataTemplate<Canvas>((_, __) => textBlock);
+            target.Content = canvas;
+
+            Assert.NotNull(target.DataContext);
+            Assert.Equal(canvas, target.DataContext);
+            Assert.Equal("Canvas", textBlock.Text);
+        }
+
+        static (ContentPresenter presenter, ContentControl templatedParent) CreateTarget()
         {
             var templatedParent = new ContentControl
             {
@@ -367,19 +393,19 @@ namespace Avalonia.Controls.UnitTests.Presenters
 
             templatedParent.ApplyTemplate();
 
-            return ((ContentPresenter)templatedParent.Presenter, templatedParent);
+            return (templatedParent.Presenter!, templatedParent);
         }
 
-        private class TestContentControl : ContentControl
+        private class TestContentControl : ContentControl, IContentPresenterHost
         {
-            public IControl Child { get; set; }
+            public Control? Child { get; set; }
         }
 
         private class TestViewModel : INotifyPropertyChanged
         {
-            private object _content;
+            private object? _content;
 
-            public object Content
+            public object? Content
             {
                 get => _content;
                 set
@@ -392,7 +418,7 @@ namespace Avalonia.Controls.UnitTests.Presenters
                 }
             }
 
-            public event PropertyChangedEventHandler PropertyChanged;
+            public event PropertyChangedEventHandler? PropertyChanged;
         }
     }
 }

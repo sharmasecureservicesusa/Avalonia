@@ -4,7 +4,8 @@
 
 using System;
 using System.Diagnostics.CodeAnalysis;
-using System.Reactive.Linq;
+using Avalonia.Reactive;
+using Avalonia.Layout;
 using Avalonia.Media;
 
 namespace Avalonia.Controls
@@ -14,11 +15,11 @@ namespace Avalonia.Controls
     /// </summary>
     public class LayoutTransformControl : Decorator
     {
-        public static readonly StyledProperty<ITransform> LayoutTransformProperty =
-            AvaloniaProperty.Register<LayoutTransformControl, ITransform>(nameof(LayoutTransform));
+        public static readonly StyledProperty<ITransform?> LayoutTransformProperty =
+            AvaloniaProperty.Register<LayoutTransformControl, ITransform?>(nameof(LayoutTransform));
 
         public static readonly StyledProperty<bool> UseRenderTransformProperty =
-            AvaloniaProperty.Register<LayoutTransformControl, bool>(nameof(LayoutTransform));
+            AvaloniaProperty.Register<LayoutTransformControl, bool>(nameof(UseRenderTransform));
 
         static LayoutTransformControl()
         {
@@ -28,7 +29,7 @@ namespace Avalonia.Controls
                 .AddClassHandler<LayoutTransformControl>((x, e) => x.OnLayoutTransformChanged(e));
 
             ChildProperty.Changed
-                .AddClassHandler<LayoutTransformControl>((x, e) => x.OnChildChanged(e));
+                .AddClassHandler<LayoutTransformControl>((x, _) => x.OnChildChanged());
 
             UseRenderTransformProperty.Changed
                 .AddClassHandler<LayoutTransformControl>((x, e) => x.OnUseRenderTransformPropertyChanged(e));
@@ -37,10 +38,10 @@ namespace Avalonia.Controls
         /// <summary>
         /// Gets or sets a graphics transformation that should apply to this element when layout is performed.
         /// </summary>
-        public ITransform LayoutTransform
+        public ITransform? LayoutTransform
         {
-            get { return GetValue(LayoutTransformProperty); }
-            set { SetValue(LayoutTransformProperty, value); }
+            get => GetValue(LayoutTransformProperty);
+            set => SetValue(LayoutTransformProperty, value);
         }
 
         /// <summary>
@@ -48,11 +49,11 @@ namespace Avalonia.Controls
         /// </summary>
         public bool UseRenderTransform
         {
-            get { return GetValue(UseRenderTransformProperty); }
-            set { SetValue(UseRenderTransformProperty, value); }
+            get => GetValue(UseRenderTransformProperty);
+            set => SetValue(UseRenderTransformProperty, value);
         }
 
-        public IControl TransformRoot => Child;
+        public Control? TransformRoot => Child;
 
         /// <summary>
         /// Provides the behavior for the "Arrange" pass of layout.
@@ -61,19 +62,19 @@ namespace Avalonia.Controls
         /// <returns>The actual size used.</returns>
         protected override Size ArrangeOverride(Size finalSize)
         {
-            if (TransformRoot == null || LayoutTransform == null)
+            if (Child is not { } child || LayoutTransform == null)
             {
-                LayoutTransform = RenderTransform;
+                SetCurrentValue(LayoutTransformProperty, RenderTransform);
                 return base.ArrangeOverride(finalSize);
             }
 
             // Determine the largest available size after the transformation
             Size finalSizeTransformed = ComputeLargestTransformedSize(finalSize);
-            if (IsSizeSmaller(finalSizeTransformed, TransformRoot.DesiredSize))
+            if (IsSizeSmaller(RoundLayoutSizeUp(finalSizeTransformed, child), child.DesiredSize))
             {
                 // Some elements do not like being given less space than they asked for (ex: TextBlock)
                 // Bump the working size up to do the right thing by them
-                finalSizeTransformed = TransformRoot.DesiredSize;
+                finalSizeTransformed = child.DesiredSize;
             }
 
             // Transform the working size to find its width/height
@@ -87,11 +88,11 @@ namespace Avalonia.Controls
 
             // Perform an Arrange on TransformRoot (containing Child)
             Size arrangedsize;
-            TransformRoot.Arrange(finalRect);
-            arrangedsize = TransformRoot.Bounds.Size;
+            child.Arrange(finalRect);
+            arrangedsize = child.Bounds.Size;
 
             // This is the first opportunity under Silverlight to find out the Child's true DesiredSize
-            if (IsSizeSmaller(finalSizeTransformed, arrangedsize) && (Size.Empty == _childActualSize))
+            if (IsSizeSmaller(finalSizeTransformed, arrangedsize) && _childActualSize == default)
             {
                 //// Unfortunately, all the work so far is invalid because the wrong DesiredSize was used
                 //// Make a note of the actual DesiredSize
@@ -102,7 +103,7 @@ namespace Avalonia.Controls
             else
             {
                 // Clear the "need to measure/arrange again" flag
-                _childActualSize = Size.Empty;
+                _childActualSize = default;
             }
 
             // Return result to perform the transformation
@@ -116,16 +117,16 @@ namespace Avalonia.Controls
         /// <returns>The size that this element determines it needs during layout, based on its calculations of child element sizes.</returns>
         protected override Size MeasureOverride(Size availableSize)
         {
-            if (TransformRoot == null || LayoutTransform == null)
+            if (Child is not { } child || LayoutTransform == null)
             {
                 return base.MeasureOverride(availableSize);
             }
 
             Size measureSize;
-            if (_childActualSize == Size.Empty)
+            if (_childActualSize == default)
             {
                 // Determine the largest size after the transformation
-                measureSize = ComputeLargestTransformedSize(availableSize);
+                measureSize = RoundLayoutSizeUp(ComputeLargestTransformedSize(availableSize), child);
             }
             else
             {
@@ -134,9 +135,9 @@ namespace Avalonia.Controls
             }
 
             // Perform a measure on the TransformRoot (containing Child)
-            TransformRoot.Measure(measureSize);
+            child.Measure(measureSize);
 
-            var desiredSize = TransformRoot.DesiredSize;
+            var desiredSize = child.DesiredSize;
 
             // Transform DesiredSize to find its width/height
             Rect transformedDesiredRect = new Rect(0, 0, desiredSize.Width, desiredSize.Height).TransformToAABB(_transformation);
@@ -145,8 +146,21 @@ namespace Avalonia.Controls
             // Return result to allocate enough space for the transformation
             return transformedDesiredSize;
         }
+        
+        protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+        {
+            base.OnAttachedToVisualTree(e);
+            SubscribeLayoutTransform(LayoutTransform as Transform);
+            ApplyLayoutTransform();
+        }
 
-        IDisposable _renderTransformChangedEvent;
+        protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+        {
+            base.OnDetachedFromVisualTree(e);
+            UnsubscribeLayoutTransform(LayoutTransform as Transform);
+        }
+
+        private IDisposable? _renderTransformChangedEvent;
 
         private void OnUseRenderTransformPropertyChanged(AvaloniaPropertyChangedEventArgs e)
         {
@@ -158,7 +172,7 @@ namespace Avalonia.Controls
             //       workaround.
 
             var target = e.Sender as LayoutTransformControl;
-            var shouldUseRenderTransform = (bool)e.NewValue;
+            var shouldUseRenderTransform = (bool)e.NewValue!;
             if (target != null)
             {
                 if (shouldUseRenderTransform)
@@ -167,8 +181,7 @@ namespace Avalonia.Controls
                             .Subscribe(
                                 (x) =>
                                 {
-                                    var target2 = x.Sender as LayoutTransformControl;
-                                    if (target2 != null)
+                                    if (x.Sender is LayoutTransformControl target2)
                                     {
                                         target2.LayoutTransform = target2.RenderTransform;
                                     }
@@ -177,21 +190,29 @@ namespace Avalonia.Controls
                 else
                 {
                     _renderTransformChangedEvent?.Dispose();
-                    LayoutTransform = null;
+                    ClearValue(LayoutTransformProperty);
                 }
             }
         }
 
-        private void OnChildChanged(AvaloniaPropertyChangedEventArgs e)
+        private void OnChildChanged()
         {
-            if (null != TransformRoot)
+            if (Child is { } child)
             {
-                TransformRoot.RenderTransform = _matrixTransform;
-                TransformRoot.RenderTransformOrigin = new RelativePoint(0, 0, RelativeUnit.Absolute);
+                child.RenderTransform = _matrixTransform;
+                child.RenderTransformOrigin = new RelativePoint(0, 0, RelativeUnit.Absolute);
             }
 
             ApplyLayoutTransform();
         }
+
+        /*
+         * About AcceptableDelta and DecimalsAfterRound - Original comment from the Silverlight code explains:
+         * // Note: AcceptableDelta and DecimalsAfterRound work around double arithmetic rounding issues on Silverlight.
+         *
+         * The DecimalsAfterRound property here was increased from the original 4 to 8 because of issues when zooming in
+         * and out at the end of very large objects.
+         */
 
         /// <summary>
         /// Acceptable difference between two doubles.
@@ -201,23 +222,22 @@ namespace Avalonia.Controls
         /// <summary>
         /// Number of decimals to round the Matrix to.
         /// </summary>
-        private const int DecimalsAfterRound = 4;
+        private const int DecimalsAfterRound = 8;
 
         /// <summary>
         /// Actual DesiredSize of Child element (the value it returned from its MeasureOverride method).
         /// </summary>
-        private Size _childActualSize = Size.Empty;
+        private Size _childActualSize;
 
         /// <summary>
         /// RenderTransform/MatrixTransform applied to TransformRoot.
         /// </summary>
-        private MatrixTransform _matrixTransform = new MatrixTransform();
+        private readonly MatrixTransform _matrixTransform = new();
 
         /// <summary>
         /// Transformation matrix corresponding to _matrixTransform.
         /// </summary>
-        private Matrix _transformation;
-        private IDisposable _transformChangedEvent = null;
+        private Matrix _transformation = Matrix.Identity;
 
         /// <summary>
         /// Returns true if Size a is smaller than Size b in either dimension.
@@ -228,6 +248,13 @@ namespace Avalonia.Controls
         private static bool IsSizeSmaller(Size a, Size b)
         {
             return (a.Width + AcceptableDelta < b.Width) || (a.Height + AcceptableDelta < b.Height);
+        }
+
+        private static Size RoundLayoutSizeUp(Size size, Control child)
+        {
+            return child.UseLayoutRounding ?
+                LayoutHelper.RoundLayoutSizeUp(size, LayoutHelper.GetLayoutScale(child)) :
+                size;
         }
 
         /// <summary>
@@ -257,16 +284,16 @@ namespace Avalonia.Controls
         /// </remarks>
         private void ApplyLayoutTransform()
         {
-            if (LayoutTransform == null)
+            // Get the transform matrix and apply it
+            var matrix = LayoutTransform is null ?
+                Matrix.Identity :
+                RoundMatrix(LayoutTransform.Value, DecimalsAfterRound);
+
+            if (_transformation == matrix)
                 return;
 
-            // Get the transform matrix and apply it
-            _transformation = RoundMatrix(LayoutTransform.Value, DecimalsAfterRound);
-
-            if (null != _matrixTransform)
-            {
-                _matrixTransform.Matrix = _transformation;
-            }
+            _transformation = matrix;
+            _matrixTransform.Matrix = matrix;
 
             // New transform means re-layout is necessary
             InvalidateMeasure();
@@ -281,7 +308,7 @@ namespace Avalonia.Controls
         private Size ComputeLargestTransformedSize(Size arrangeBounds)
         {
             // Computed largest transformed size
-            Size computedSize = Size.Empty;
+            Size computedSize = default;
 
             // Detect infinite bounds and constrain the scenario
             bool infiniteWidth = double.IsInfinity(arrangeBounds.Width);
@@ -417,19 +444,34 @@ namespace Avalonia.Controls
 
         private void OnLayoutTransformChanged(AvaloniaPropertyChangedEventArgs e)
         {
-            var newTransform = e.NewValue as Transform;
-
-            _transformChangedEvent?.Dispose();
-            _transformChangedEvent = null;
-
-            if (newTransform != null)
+            if (this.IsAttachedToVisualTree)
             {
-                _transformChangedEvent = Observable.FromEventPattern<EventHandler, EventArgs>(
-                                        v => newTransform.Changed += v, v => newTransform.Changed -= v)
-                                        .Subscribe(onNext: v => ApplyLayoutTransform());
+                UnsubscribeLayoutTransform(e.OldValue as Transform);
+                SubscribeLayoutTransform(e.NewValue as Transform);
             }
-
+            
             ApplyLayoutTransform();
+        }
+
+        private void OnTransformChanged(object? sender, EventArgs e)
+        {
+            ApplyLayoutTransform();
+        }
+        
+        private void SubscribeLayoutTransform(Transform? transform)
+        {
+            if (transform != null)
+            {
+                transform.Changed += OnTransformChanged;
+            }
+        }
+        
+        private void UnsubscribeLayoutTransform(Transform? transform)
+        {
+            if (transform != null)
+            {
+                transform.Changed -= OnTransformChanged;
+            }
         }
     }
 }

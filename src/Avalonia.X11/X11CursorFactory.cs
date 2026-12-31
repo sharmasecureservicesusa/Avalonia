@@ -1,31 +1,28 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.InteropServices;
-using Avalonia.Controls.Platform.Surfaces;
 using Avalonia.Input;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform;
-using Avalonia.Utilities;
-
-#nullable enable
+using Avalonia.Platform.Internal;
 
 namespace Avalonia.X11
 {
-    class X11CursorFactory : ICursorFactory
+    internal partial class X11CursorFactory : ICursorFactory
     {
         private static readonly byte[] NullCursorData = new byte[] { 0 };
 
         private static IntPtr _nullCursor;
 
         private readonly IntPtr _display;
-        private Dictionary<CursorFontShape, IntPtr> _cursors;
+        private Dictionary<StandardCursorType, IntPtr> _cursors;
 
         private static readonly Dictionary<StandardCursorType, CursorFontShape> s_mapping =
             new Dictionary<StandardCursorType, CursorFontShape>
             {
-                {StandardCursorType.Arrow, CursorFontShape.XC_top_left_arrow},
+                {StandardCursorType.Arrow, CursorFontShape.XC_left_ptr},
                 {StandardCursorType.Cross, CursorFontShape.XC_cross},
-                {StandardCursorType.Hand, CursorFontShape.XC_hand1},
+                {StandardCursorType.Hand, CursorFontShape.XC_hand2},
                 {StandardCursorType.Help, CursorFontShape.XC_question_arrow},
                 {StandardCursorType.Ibeam, CursorFontShape.XC_xterm},
                 {StandardCursorType.No, CursorFontShape.XC_X_cursor},
@@ -48,31 +45,45 @@ namespace Avalonia.X11
                 {StandardCursorType.TopRightCorner, CursorFontShape.XC_top_right_corner},
             };
 
+        private static readonly Dictionary<StandardCursorType, string> s_libraryCursors = new()
+        {
+            {StandardCursorType.DragCopy, "dnd-copy"},
+            {StandardCursorType.DragLink, "dnd-link"},
+            {StandardCursorType.DragMove, "dnd-move"},
+            // TODO: Check if other platforms have dnd-none, dnd-no-drop and dnd-ask
+        };
+
         public X11CursorFactory(IntPtr display)
         {
             _display = display;
             _nullCursor = GetNullCursor(display);
-            _cursors = Enum.GetValues(typeof(CursorFontShape)).Cast<CursorFontShape>()
-                .ToDictionary(id => id, id => XLib.XCreateFontCursor(_display, id));
+            
+            _cursors = new Dictionary<StandardCursorType, IntPtr>();
+        }
+
+        // We don't have a "DragNo" standard cursor type, but Xcursor provides one
+        public IntPtr DragNoDropCursorHandle
+        {
+            get
+            {
+                if (field == 0)
+                    field = LoadDragNoDropCursor();
+                return field;
+            }
         }
 
         public ICursorImpl GetCursor(StandardCursorType cursorType)
         {
-            IntPtr handle;
-            if (cursorType == StandardCursorType.None)
-            {
-                handle = _nullCursor;
-            }
-            else
-            {
-                handle = s_mapping.TryGetValue(cursorType, out var shape)
-                ? _cursors[shape]
-                : _cursors[CursorFontShape.XC_top_left_arrow];
-            }
+            var handle = GetCursorHandle(cursorType);
             return new CursorImpl(handle);
         }
 
-        public unsafe ICursorImpl CreateCursor(IBitmapImpl cursor, PixelPoint hotSpot)
+        public IntPtr GetCursorHandle(StandardCursorType cursorType)
+        {
+            return cursorType == StandardCursorType.None ? _nullCursor : GetCursorHandleCached(cursorType);
+        }
+
+        public unsafe ICursorImpl CreateCursor(Bitmap cursor, PixelPoint hotSpot)
         {
             return new XImageCursor(_display, cursor, hotSpot);
         }
@@ -85,18 +96,30 @@ namespace Avalonia.X11
             return XLib.XCreatePixmapCursor(display, pixmap, pixmap, ref color, ref color, 0, 0);
         }
 
-        private unsafe class XImageCursor : CursorImpl, IFramebufferPlatformSurface, IPlatformHandle
+        private IntPtr LoadDragNoDropCursor()
         {
-            private readonly PixelSize _pixelSize;
-            private readonly IUnmanagedBlob _blob;
+            var handle = XLib.XcursorLibraryLoadCursor(_display, "dnd-no-drop");
 
-            public XImageCursor(IntPtr display, IBitmapImpl bitmap, PixelPoint hotSpot)
+            if (handle == 0)
+                handle = GetCursorHandleCached(StandardCursorType.No);
+            return handle;
+        }
+
+        private unsafe class XImageCursor : CursorImpl, IPlatformHandle
+        {
+            private readonly IntPtr _display;
+            private readonly PixelSize _pixelSize;
+            private readonly UnmanagedBlob _blob;
+
+            public XImageCursor(IntPtr display, Bitmap bitmap, PixelPoint hotSpot)
             {
                 var size = Marshal.SizeOf<XcursorImage>() +
                     (bitmap.PixelSize.Width * bitmap.PixelSize.Height * 4);
+                var platformRenderInterface = AvaloniaLocator.Current.GetRequiredService<IPlatformRenderInterface>();
 
+                _display = display;
                 _pixelSize = bitmap.PixelSize;
-                _blob = AvaloniaLocator.Current.GetService<IRuntimePlatform>().AllocBlob(size);
+                _blob = new UnmanagedBlob(size);
                 
                 var image = (XcursorImage*)_blob.Address;
                 image->version = 1;
@@ -106,14 +129,12 @@ namespace Avalonia.X11
                 image->xhot = hotSpot.X;
                 image->yhot = hotSpot.Y;
                 image->pixels = (IntPtr)(image + 1);
-               
-                using (var renderTarget = AvaloniaLocator.Current.GetService<IPlatformRenderInterface>().CreateRenderTarget(new[] { this }))
-                using (var ctx = renderTarget.CreateDrawingContext(null))
-                {
-                    var r = new Rect(_pixelSize.ToSize(1)); 
-                    ctx.DrawBitmap(RefCountable.CreateUnownedNotClonable(bitmap), 1, r, r);
-                }
 
+                bitmap.CopyPixels(new LockedFramebuffer(
+                    _blob.Address + Marshal.SizeOf<XcursorImage>(),
+                    _pixelSize, _pixelSize.Width * 4,
+                    new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul, null));
+                
                 Handle = XLib.XcursorImageLoadCursor(display, _blob.Address);
             }
 
@@ -121,21 +142,37 @@ namespace Avalonia.X11
 
             public override void Dispose()
             {
-                XLib.XcursorImageDestroy(Handle);
+                XLib.XFreeCursor(_display, Handle);
                 _blob.Dispose();
             }
-
-            public ILockedFramebuffer Lock()
+        }
+        
+        private nint GetCursorHandleCached(StandardCursorType type)
+        {
+            if (!_cursors.TryGetValue(type, out var handle))
             {
-                return new LockedFramebuffer(
-                    _blob.Address + Marshal.SizeOf<XcursorImage>(),
-                    _pixelSize, _pixelSize.Width * 4,
-                    new Vector(96, 96), PixelFormat.Bgra8888, null);
+                if (s_libraryCursors.TryGetValue(type, out var cursorName))
+                    handle = XLib.XcursorLibraryLoadCursor(_display, cursorName);
+
+                if (handle == 0 && s_mapping.TryGetValue(type, out var cursorShape))
+                    handle = XLib.XCreateFontCursor(_display, cursorShape);
+
+                if (handle == IntPtr.Zero)
+                {
+                    if (type != StandardCursorType.Arrow)
+                        handle = GetCursorHandleCached(StandardCursorType.Arrow);
+                    else
+                        handle = _nullCursor;
+                }
+                
+                _cursors[type] = handle;
             }
+
+            return handle;
         }
     }
 
-    class CursorImpl : ICursorImpl
+    internal class CursorImpl : ICursorImpl
     {
         public CursorImpl() { }
         public CursorImpl(IntPtr handle) => Handle = handle;

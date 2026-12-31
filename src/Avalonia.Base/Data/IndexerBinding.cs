@@ -1,9 +1,13 @@
-﻿namespace Avalonia.Data
+﻿using System;
+using Avalonia.Data.Core;
+using Avalonia.Diagnostics;
+
+namespace Avalonia.Data
 {
-    public class IndexerBinding : IBinding
+    internal class IndexerBinding : BindingBase
     {
         public IndexerBinding(
-            IAvaloniaObject source,
+            AvaloniaObject source,
             AvaloniaProperty property,
             BindingMode mode)
         {
@@ -12,17 +16,17 @@
             Mode = mode;
         }
 
-        private IAvaloniaObject Source { get; }
         public AvaloniaProperty Property { get; }
+
+        private AvaloniaObject Source { get; }
         private BindingMode Mode { get; }
 
-        public InstancedBinding Initiate(
-            IAvaloniaObject target,
-            AvaloniaProperty targetProperty,
-            object anchor = null,
-            bool enableDataValidation = false)
+        internal override BindingExpressionBase CreateInstance(
+            AvaloniaObject target,
+            AvaloniaProperty? targetProperty,
+            object? anchor)
         {
-            return new InstancedBinding(Source.GetSubject(Property), Mode, BindingPriority.LocalValue);
+            return new IndexerBindingExpression(Source, Property, target, targetProperty, Mode);
         }
     }
 }

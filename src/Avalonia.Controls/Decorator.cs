@@ -1,5 +1,7 @@
 using Avalonia.Layout;
 using Avalonia.Metadata;
+using Avalonia.Platform;
+using Avalonia.Styling;
 
 namespace Avalonia.Controls
 {
@@ -11,14 +13,14 @@ namespace Avalonia.Controls
         /// <summary>
         /// Defines the <see cref="Child"/> property.
         /// </summary>
-        public static readonly StyledProperty<IControl> ChildProperty =
-            AvaloniaProperty.Register<Decorator, IControl>(nameof(Child));
+        public static readonly StyledProperty<Control?> ChildProperty =
+            AvaloniaProperty.Register<Decorator, Control?>(nameof(Child));
 
         /// <summary>
         /// Defines the <see cref="Padding"/> property.
         /// </summary>
         public static readonly StyledProperty<Thickness> PaddingProperty =
-            AvaloniaProperty.Register<Decorator, Thickness>(nameof(Padding));
+            AvaloniaProperty.Register<Decorator, Thickness>(nameof(Padding), validate: MarginProperty.ValidateValue);
 
         /// <summary>
         /// Initializes static members of the <see cref="Decorator"/> class.
@@ -33,10 +35,10 @@ namespace Avalonia.Controls
         /// Gets or sets the decorated control.
         /// </summary>
         [Content]
-        public IControl Child
+        public Control? Child
         {
-            get { return GetValue(ChildProperty); }
-            set { SetValue(ChildProperty, value); }
+            get => GetValue(ChildProperty);
+            set => SetValue(ChildProperty, value);
         }
 
         /// <summary>
@@ -44,8 +46,8 @@ namespace Avalonia.Controls
         /// </summary>
         public Thickness Padding
         {
-            get { return GetValue(PaddingProperty); }
-            set { SetValue(PaddingProperty, value); }
+            get => GetValue(PaddingProperty);
+            set => SetValue(PaddingProperty, value);
         }
 
         /// <inheritdoc/>
@@ -66,8 +68,8 @@ namespace Avalonia.Controls
         /// <param name="e">The event args.</param>
         private void ChildChanged(AvaloniaPropertyChangedEventArgs e)
         {
-            var oldChild = (Control)e.OldValue;
-            var newChild = (Control)e.NewValue;
+            var oldChild = (Control?)e.OldValue;
+            var newChild = (Control?)e.NewValue;
 
             if (oldChild != null)
             {

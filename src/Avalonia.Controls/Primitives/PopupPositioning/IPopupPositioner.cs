@@ -35,7 +35,7 @@ DEALINGS IN THE SOFTWARE.
 
 The above is the version of the MIT "Expat" License used by X.org:
 
-    http://cgit.freedesktop.org/xorg/xserver/tree/COPYING
+    https://cgit.freedesktop.org/xorg/xserver/tree/COPYING
     
     
 Adjustments for Avalonia needs:
@@ -45,7 +45,13 @@ Copyright © 2019 Nikita Tsukanov
 */
 
 using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using Avalonia.Diagnostics;
+using Avalonia.Input;
+using Avalonia.Metadata;
 using Avalonia.VisualTree;
+using Avalonia.Media;
 
 namespace Avalonia.Controls.Primitives.PopupPositioning
 {
@@ -53,14 +59,14 @@ namespace Avalonia.Controls.Primitives.PopupPositioning
     /// Provides positioning parameters to <see cref="IPopupPositioner"/>.
     /// </summary>
     /// <remarks>
-    /// The IPopupPositioner provides a collection of rules for the placement of a a popup relative
+    /// The IPopupPositioner provides a collection of rules for the placement of a popup relative
     /// to its parent. Rules can be defined to ensure the popup remains within the visible area's
     /// borders, and to specify how the popup changes its position, such as sliding along an axis,
     /// or flipping around a rectangle. These positioner-created rules are constrained by the
     /// requirement that a popup must intersect with or be at least partially adjacent to its parent
     /// surface.
     /// </remarks>
-    public struct PopupPositionerParameters
+    public record struct PopupPositionerParameters
     {
         private PopupGravity _gravity;
         private PopupAnchor _anchor;
@@ -70,6 +76,15 @@ namespace Avalonia.Controls.Primitives.PopupPositioning
         /// independent pixels.
         /// </summary>
         public Size Size { get; set; }
+
+        /// <summary>
+        /// Gets or sets how far to deflate <see cref="Size"/> when positioning the popup.
+        /// </summary>
+        /// <remarks>
+        /// This is normally set to the margin of the popup's child. This allows out-of-bounds effects 
+        /// like drop shadows to be drawn without affecting the final position of the child.
+        /// </remarks>
+        public Thickness Deflate { get; set; }
 
         /// <summary>
         /// Specifies the anchor rectangle within the parent that the popup will be placed relative
@@ -212,7 +227,7 @@ namespace Avalonia.Controls.Primitives.PopupPositioning
         /// 
         /// If the adjusted position also ends up being constrained, the resulting position of the
         /// FlipX adjustment will be the one before the adjustment.
-        /// /// </remarks>
+        /// </remarks>
         FlipX = 4,
 
         /// <summary>
@@ -244,7 +259,7 @@ namespace Avalonia.Controls.Primitives.PopupPositioning
         /// <remarks>
         /// Resize the surface vertically so that it is completely unconstrained.
         /// </remarks>
-        ResizeY = 16,
+        ResizeY = 32,
 
         All = SlideX|SlideY|FlipX|FlipY|ResizeX|ResizeY
     }
@@ -428,6 +443,7 @@ namespace Avalonia.Controls.Primitives.PopupPositioning
     /// managed implementation is provided in <see cref="ManagedPopupPositioner"/> for platforms
     /// on which popups can be arbitrarily positioned.
     /// </remarks>
+    [NotClientImplementable]
     public interface IPopupPositioner
     {
         /// <summary>
@@ -438,69 +454,143 @@ namespace Avalonia.Controls.Primitives.PopupPositioning
         void Update(PopupPositionerParameters parameters);
     }
 
-    static class PopupPositionerExtensions
+    internal static class PopupPositionerExtensions
     {
-        public static void ConfigurePosition(ref this PopupPositionerParameters positionerParameters,
+        public static void Update(
+            this IPopupPositioner positioner,
             TopLevel topLevel,
-            IVisual target, PlacementMode placement, Point offset,
-            PopupAnchor anchor, PopupGravity gravity,
-            PopupPositionerConstraintAdjustment constraintAdjustment, Rect? rect)
+            PopupPositionRequest positionRequest,
+            Size popupSize,
+            Thickness deflate,
+            FlowDirection flowDirection)
         {
-            // We need a better way for tracking the last pointer position
-            var pointer = topLevel.PointToClient(topLevel.PlatformImpl.MouseDevice.Position);
-            
-            positionerParameters.Offset = offset;
-            positionerParameters.ConstraintAdjustment = constraintAdjustment;
-            if (placement == PlacementMode.Pointer)
+            if (popupSize == default)
             {
-                positionerParameters.AnchorRectangle = new Rect(pointer, new Size(1, 1));
+                return;
+            }
+
+            var positionerParameters = new PopupPositionerParameters
+            {
+                Offset = positionRequest.Offset,
+                Size = popupSize,
+                Deflate = deflate,
+                ConstraintAdjustment = positionRequest.ConstraintAdjustment
+            };
+
+            if (positionRequest.Placement == PlacementMode.Pointer)
+            {
+                // We need a better way for tracking the last pointer position
+                var position = positionRequest.PointerPosition
+                    ?? topLevel.PointToClient(topLevel.LastPointerPosition ?? default);
+
+                positionerParameters.AnchorRectangle = new Rect(position, new Size(1, 1));
                 positionerParameters.Anchor = PopupAnchor.TopLeft;
                 positionerParameters.Gravity = PopupGravity.BottomRight;
             }
+            else if (positionRequest.Placement == PlacementMode.Custom)
+            {
+                if (positionRequest.PlacementCallback is null)
+                    throw new InvalidOperationException(
+                        "CustomPopupPlacementCallback property must be set, when Placement=PlacementMode.Custom");
+
+                positionerParameters.AnchorRectangle = CalculateAnchorRect(topLevel, positionRequest);
+
+                var customPlacementParameters = new CustomPopupPlacement(
+                    popupSize,
+                    deflate,
+                    positionRequest.Target)
+                {
+                    AnchorRectangle = positionerParameters.AnchorRectangle,
+                    Anchor = positionerParameters.Anchor,
+                    Gravity = positionerParameters.Gravity,
+                    ConstraintAdjustment = positionerParameters.ConstraintAdjustment,
+                    Offset = positionerParameters.Offset
+                };
+
+                positionRequest.PlacementCallback.Invoke(customPlacementParameters);
+
+                positionerParameters.AnchorRectangle = customPlacementParameters.AnchorRectangle;
+                positionerParameters.Anchor = customPlacementParameters.Anchor;
+                positionerParameters.Gravity = customPlacementParameters.Gravity;
+                positionerParameters.ConstraintAdjustment = customPlacementParameters.ConstraintAdjustment;
+                positionerParameters.Offset = customPlacementParameters.Offset;
+            }
             else
             {
-                if (target == null)
-                    throw new InvalidOperationException("Placement mode is not Pointer and PlacementTarget is null");
-                var matrix = target.TransformToVisual(topLevel);
-                if (matrix == null)
-                {
-                    if (target.GetVisualRoot() == null)
-                        throw new InvalidOperationException("Target control is not attached to the visual tree");
-                    throw new InvalidOperationException("Target control is not in the same tree as the popup parent");
-                }
+                positionerParameters.AnchorRectangle = CalculateAnchorRect(topLevel, positionRequest);
 
-                var bounds = new Rect(default, target.Bounds.Size);
-                var anchorRect = rect ?? bounds;
-                positionerParameters.AnchorRectangle = anchorRect.Intersect(bounds).TransformToAABB(matrix.Value);
-
-                if (placement == PlacementMode.Right)
+                var parameters = positionRequest.Placement switch
                 {
-                    positionerParameters.Anchor = PopupAnchor.TopRight;
-                    positionerParameters.Gravity = PopupGravity.BottomRight;
-                }
-                else if (placement == PlacementMode.Bottom)
-                {
-                    positionerParameters.Anchor = PopupAnchor.BottomLeft;
-                    positionerParameters.Gravity = PopupGravity.BottomRight;
-                }
-                else if (placement == PlacementMode.Left)
-                {
-                    positionerParameters.Anchor = PopupAnchor.TopLeft;
-                    positionerParameters.Gravity = PopupGravity.BottomLeft;
-                }
-                else if (placement == PlacementMode.Top)
-                {
-                    positionerParameters.Anchor = PopupAnchor.TopLeft;
-                    positionerParameters.Gravity = PopupGravity.TopRight;
-                }
-                else if (placement == PlacementMode.AnchorAndGravity)
-                {
-                    positionerParameters.Anchor = anchor;
-                    positionerParameters.Gravity = gravity;
-                }
-                else
-                    throw new InvalidOperationException("Invalid value for Popup.PlacementMode");
+                    PlacementMode.Bottom => (PopupAnchor.Bottom, PopupGravity.Bottom),
+                    PlacementMode.Right => (PopupAnchor.Right, PopupGravity.Right),
+                    PlacementMode.Left => (PopupAnchor.Left, PopupGravity.Left),
+                    PlacementMode.Top => (PopupAnchor.Top, PopupGravity.Top),
+                    PlacementMode.Center => (PopupAnchor.None, PopupGravity.None),
+                    PlacementMode.AnchorAndGravity => (positionRequest.Anchor, positionRequest.Gravity),
+                    PlacementMode.TopEdgeAlignedRight => (PopupAnchor.TopRight, PopupGravity.TopLeft),
+                    PlacementMode.TopEdgeAlignedLeft => (PopupAnchor.TopLeft, PopupGravity.TopRight),
+                    PlacementMode.BottomEdgeAlignedLeft => (PopupAnchor.BottomLeft, PopupGravity.BottomRight),
+                    PlacementMode.BottomEdgeAlignedRight => (PopupAnchor.BottomRight, PopupGravity.BottomLeft),
+                    PlacementMode.LeftEdgeAlignedTop => (PopupAnchor.TopLeft, PopupGravity.BottomLeft),
+                    PlacementMode.LeftEdgeAlignedBottom => (PopupAnchor.BottomLeft, PopupGravity.TopLeft),
+                    PlacementMode.RightEdgeAlignedTop => (PopupAnchor.TopRight, PopupGravity.BottomRight),
+                    PlacementMode.RightEdgeAlignedBottom => (PopupAnchor.BottomRight, PopupGravity.TopRight),
+                    _ => throw new ArgumentOutOfRangeException(nameof(positionRequest.Placement), positionRequest.Placement,
+                        "Invalid value for Popup.PlacementMode")
+                };
+                positionerParameters.Anchor = parameters.Item1;
+                positionerParameters.Gravity = parameters.Item2;
             }
+
+            // Invert coordinate system if FlowDirection is RTL
+            if (flowDirection == FlowDirection.RightToLeft)
+            {
+                if ((positionerParameters.Anchor & PopupAnchor.Right) == PopupAnchor.Right)
+                {
+                    positionerParameters.Anchor ^= PopupAnchor.Right;
+                    positionerParameters.Anchor |= PopupAnchor.Left;
+                }
+                else if ((positionerParameters.Anchor & PopupAnchor.Left) == PopupAnchor.Left)
+                {
+                    positionerParameters.Anchor ^= PopupAnchor.Left;
+                    positionerParameters.Anchor |= PopupAnchor.Right;
+                }
+
+                if ((positionerParameters.Gravity & PopupGravity.Right) == PopupGravity.Right)
+                {
+                    positionerParameters.Gravity ^= PopupGravity.Right;
+                    positionerParameters.Gravity |= PopupGravity.Left;
+                }
+                else if ((positionerParameters.Gravity & PopupGravity.Left) == PopupGravity.Left)
+                {
+                    positionerParameters.Gravity ^= PopupGravity.Left;
+                    positionerParameters.Gravity |= PopupGravity.Right;
+                }
+            }
+
+            positioner.Update(positionerParameters);
+        }
+
+        private static Rect CalculateAnchorRect(TopLevel topLevel, PopupPositionRequest positionRequest)
+        {
+            var target = positionRequest.Target;
+            if (target == null)
+                throw new InvalidOperationException("Placement mode is not Pointer and PlacementTarget is null");
+
+            var matrix = topLevel.PresentationSource.RootVisual is { } rootVisual
+                ? target.TransformToVisual(rootVisual)
+                : null;
+            
+            if (matrix == null)
+            {
+                if (!target.IsAttachedToVisualTree)
+                    throw new InvalidOperationException("Target control is not attached to the visual tree");
+                throw new InvalidOperationException("Target control is not in the same tree as the popup parent");
+            }
+
+            var bounds = new Rect(default, target.Bounds.Size);
+            var anchorRect = positionRequest.AnchorRect ?? bounds;
+            return anchorRect.Intersect(bounds).TransformToAABB(matrix.Value);
         }
     }
 

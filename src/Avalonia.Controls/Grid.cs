@@ -1,4 +1,4 @@
-// This source file is adapted from the Windows Presentation Foundation project. 
+﻿// This source file is adapted from the Windows Presentation Foundation project. 
 // (https://github.com/dotnet/wpf/) 
 // 
 // Licensed to The Avalonia Project under MIT License, courtesy of The .NET Foundation.
@@ -8,6 +8,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -24,6 +25,8 @@ namespace Avalonia.Controls
         static Grid()
         {
             ShowGridLinesProperty.Changed.AddClassHandler<Grid>(OnShowGridLinesPropertyChanged);
+            ColumnSpacingProperty.Changed.AddClassHandler<Control>(OnSpacingPropertyChanged);
+            RowSpacingProperty.Changed.AddClassHandler<Control>(OnSpacingPropertyChanged);
 
             IsSharedSizeScopeProperty.Changed.AddClassHandler<Control>(DefinitionBase.OnIsSharedSizeScopePropertyChanged);
             ColumnProperty.Changed.AddClassHandler<Control>(OnCellAttachedPropertyChanged);
@@ -31,6 +34,7 @@ namespace Avalonia.Controls
             RowProperty.Changed.AddClassHandler<Control>(OnCellAttachedPropertyChanged);
             RowSpanProperty.Changed.AddClassHandler<Control>(OnCellAttachedPropertyChanged);
 
+            AffectsMeasure<Grid>(ColumnSpacingProperty, RowSpacingProperty);
             AffectsParentMeasure<Grid>(ColumnProperty, ColumnSpanProperty, RowProperty, RowSpanProperty);
         }
 
@@ -48,7 +52,7 @@ namespace Avalonia.Controls
         /// <param name="value">Column property value.</param>
         public static void SetColumn(Control element, int value)
         {
-            Contract.Requires<ArgumentNullException>(element != null);
+            _ = element ?? throw new ArgumentNullException(nameof(element));
             element.SetValue(ColumnProperty, value);
         }
 
@@ -59,7 +63,7 @@ namespace Avalonia.Controls
         /// <returns>Column property value.</returns>
         public static int GetColumn(Control element)
         {
-            Contract.Requires<ArgumentNullException>(element != null);
+            _ = element ?? throw new ArgumentNullException(nameof(element));
             return element.GetValue(ColumnProperty);
         }
 
@@ -70,7 +74,7 @@ namespace Avalonia.Controls
         /// <param name="value">Row property value.</param>
         public static void SetRow(Control element, int value)
         {
-            Contract.Requires<ArgumentNullException>(element != null);
+            _ = element ?? throw new ArgumentNullException(nameof(element));
             element.SetValue(RowProperty, value);
         }
 
@@ -81,7 +85,7 @@ namespace Avalonia.Controls
         /// <returns>Row property value.</returns>
         public static int GetRow(Control element)
         {
-            Contract.Requires<ArgumentNullException>(element != null);
+            _ = element ?? throw new ArgumentNullException(nameof(element));
             return element.GetValue(RowProperty);
         }
 
@@ -92,7 +96,7 @@ namespace Avalonia.Controls
         /// <param name="value">ColumnSpan property value.</param>
         public static void SetColumnSpan(Control element, int value)
         {
-            Contract.Requires<ArgumentNullException>(element != null);
+            _ = element ?? throw new ArgumentNullException(nameof(element));
             element.SetValue(ColumnSpanProperty, value);
         }
 
@@ -103,7 +107,7 @@ namespace Avalonia.Controls
         /// <returns>ColumnSpan property value.</returns>
         public static int GetColumnSpan(Control element)
         {
-            Contract.Requires<ArgumentNullException>(element != null);
+            _ = element ?? throw new ArgumentNullException(nameof(element));
             return element.GetValue(ColumnSpanProperty);
         }
 
@@ -114,7 +118,7 @@ namespace Avalonia.Controls
         /// <param name="value">RowSpan property value.</param>
         public static void SetRowSpan(Control element, int value)
         {
-            Contract.Requires<ArgumentNullException>(element != null);
+            _ = element ?? throw new ArgumentNullException(nameof(element));
             element.SetValue(RowSpanProperty, value);
         }
 
@@ -125,7 +129,7 @@ namespace Avalonia.Controls
         /// <returns>RowSpan property value.</returns>
         public static int GetRowSpan(Control element)
         {
-            Contract.Requires<ArgumentNullException>(element != null);
+            _ = element ?? throw new ArgumentNullException(nameof(element));
             return element.GetValue(RowSpanProperty);
         }
 
@@ -136,7 +140,7 @@ namespace Avalonia.Controls
         /// <param name="value">IsSharedSizeScope property value.</param>
         public static void SetIsSharedSizeScope(Control element, bool value)
         {
-            Contract.Requires<ArgumentNullException>(element != null);
+            _ = element ?? throw new ArgumentNullException(nameof(element));
             element.SetValue(IsSharedSizeScopeProperty, value);
         }
 
@@ -147,7 +151,7 @@ namespace Avalonia.Controls
         /// <returns>IsSharedSizeScope property value.</returns>
         public static bool GetIsSharedSizeScope(Control element)
         {
-            Contract.Requires<ArgumentNullException>(element != null);
+            _ = element ?? throw new ArgumentNullException(nameof(element));
             return element.GetValue(IsSharedSizeScopeProperty);
         }
 
@@ -156,27 +160,52 @@ namespace Avalonia.Controls
         /// </summary>
         public bool ShowGridLines
         {
-            get { return GetValue(ShowGridLinesProperty); }
-            set { SetValue(ShowGridLinesProperty, value); }
+            get => GetValue(ShowGridLinesProperty);
+            set => SetValue(ShowGridLinesProperty, value);
+        }
+
+        /// <summary>
+        /// Gets or sets the size of the spacing to place between grid rows.
+        /// </summary>
+        public double RowSpacing
+        {
+            get => GetValue(RowSpacingProperty);
+            set => SetValue(RowSpacingProperty, value);
+        }
+
+        /// <summary>
+        /// Gets or sets the size of the spacing to place between grid columns.
+        /// </summary>
+        public double ColumnSpacing
+        {
+            get => GetValue(ColumnSpacingProperty);
+            set => SetValue(ColumnSpacingProperty, value);
         }
 
         /// <summary>
         /// Returns a ColumnDefinitions of column definitions.
         /// </summary>
+        [MemberNotNull(nameof(_extData))]
         public ColumnDefinitions ColumnDefinitions
         {
             get
             {
-                if (_data == null) { _data = new ExtendedData(); }
-                if (_data.ColumnDefinitions == null) { _data.ColumnDefinitions = new ColumnDefinitions() { Parent = this }; }
+                if (_extData == null) { _extData = new ExtendedData(); }
+                if (_extData.ColumnDefinitions == null) { _extData.ColumnDefinitions = new ColumnDefinitions() { Parent = this }; }
 
-                return (_data.ColumnDefinitions);
+                return (_extData.ColumnDefinitions);
             }
             set
             {
-                if (_data == null) { _data = new ExtendedData(); }
-                _data.ColumnDefinitions = value;
-                _data.ColumnDefinitions.Parent = this;
+                if (_extData == null) { _extData = new ExtendedData(); }
+                //  otherwise the outgoing definitions stay registered with their shared size
+                //  group and keep contributing to its minimum.
+                if (_extData.ColumnDefinitions is { } oldDefinitions && !ReferenceEquals(oldDefinitions, value))
+                {
+                    oldDefinitions.Parent = null;
+                }
+                _extData.ColumnDefinitions = value;
+                _extData.ColumnDefinitions.Parent = this;
                 InvalidateMeasure();
             }
         }
@@ -184,20 +213,27 @@ namespace Avalonia.Controls
         /// <summary>
         /// Returns a RowDefinitions of row definitions.
         /// </summary>
+        [MemberNotNull(nameof(_extData))]
         public RowDefinitions RowDefinitions
         {
             get
             {
-                if (_data == null) { _data = new ExtendedData(); }
-                if (_data.RowDefinitions == null) { _data.RowDefinitions = new RowDefinitions() { Parent = this }; }
+                if (_extData == null) { _extData = new ExtendedData(); }
+                if (_extData.RowDefinitions == null) { _extData.RowDefinitions = new RowDefinitions() { Parent = this }; }
 
-                return (_data.RowDefinitions);
+                return (_extData.RowDefinitions);
             }
             set
             {
-                if (_data == null) { _data = new ExtendedData(); }
-                _data.RowDefinitions = value;
-                _data.RowDefinitions.Parent = this;
+                if (_extData == null) { _extData = new ExtendedData(); }
+                //  otherwise the outgoing definitions stay registered with their shared size
+                //  group and keep contributing to its minimum.
+                if (_extData.RowDefinitions is { } oldDefinitions && !ReferenceEquals(oldDefinitions, value))
+                {
+                    oldDefinitions.Parent = null;
+                }
+                _extData.RowDefinitions = value;
+                _extData.RowDefinitions.Parent = this;
                 InvalidateMeasure();
             }
         }
@@ -210,7 +246,7 @@ namespace Avalonia.Controls
         protected override Size MeasureOverride(Size constraint)
         {
             Size gridDesiredSize;
-            ExtendedData extData = ExtData;
+            var extData = _extData;
 
             try
             {
@@ -220,17 +256,14 @@ namespace Avalonia.Controls
                 if (extData == null)
                 {
                     gridDesiredSize = new Size();
-                    var children = this.Children;
+                    var children = Children;
 
                     for (int i = 0, count = children.Count; i < count; ++i)
                     {
                         var child = children[i];
-                        if (child != null)
-                        {
-                            child.Measure(constraint);
-                            gridDesiredSize = new Size(Math.Max(gridDesiredSize.Width, child.DesiredSize.Width),
-                                                       Math.Max(gridDesiredSize.Height, child.DesiredSize.Height));
-                        }
+                        child.Measure(constraint);
+                        gridDesiredSize = new Size(Math.Max(gridDesiredSize.Width, child.DesiredSize.Width),
+                                                   Math.Max(gridDesiredSize.Height, child.DesiredSize.Height));
                     }
                 }
                 else
@@ -299,7 +332,7 @@ namespace Avalonia.Controls
                     //  the cells belonging to them.
                     //
                     //  However, there are cases when topology of a grid causes cyclical
-                    //  size dependences. For example:
+                    //  size dependencies. For example:
                     //
                     //
                     //                         column width="Auto"      column width="*"
@@ -424,18 +457,22 @@ namespace Avalonia.Controls
                     //      appears in Auto column.
                     //
 
-                    MeasureCellsGroup(extData.CellGroup1, constraint, false, false);
-
+                    MeasureCellsGroup(extData.CellGroup1, false, false);
+                    double rowSpacing = RowSpacing;
+                    double columnSpacing = ColumnSpacing;
+                    double combinedRowSpacing = RowSpacing * (DefinitionsV.Count - 1);
+                    double combinedColumnSpacing = ColumnSpacing * (DefinitionsU.Count - 1);
+                    Size innerAvailableSize = new Size(constraint.Width - combinedColumnSpacing, constraint.Height - combinedRowSpacing);
                     {
                         //  after Group1 is measured,  only Group3 may have cells belonging to Auto rows.
                         bool canResolveStarsV = !HasGroup3CellsInAutoRows;
 
                         if (canResolveStarsV)
                         {
-                            if (HasStarCellsV) { ResolveStar(DefinitionsV, constraint.Height); }
-                            MeasureCellsGroup(extData.CellGroup2, constraint, false, false);
-                            if (HasStarCellsU) { ResolveStar(DefinitionsU, constraint.Width); }
-                            MeasureCellsGroup(extData.CellGroup3, constraint, false, false);
+                            if (HasStarCellsV) { ResolveStar(DefinitionsV, innerAvailableSize.Height); }
+                            MeasureCellsGroup(extData.CellGroup2, false, false);
+                            if (HasStarCellsU) { ResolveStar(DefinitionsU, innerAvailableSize.Width); }
+                            MeasureCellsGroup(extData.CellGroup3, false, false);
                         }
                         else
                         {
@@ -444,9 +481,9 @@ namespace Avalonia.Controls
                             bool canResolveStarsU = extData.CellGroup2 > PrivateCells.Length;
                             if (canResolveStarsU)
                             {
-                                if (HasStarCellsU) { ResolveStar(DefinitionsU, constraint.Width); }
-                                MeasureCellsGroup(extData.CellGroup3, constraint, false, false);
-                                if (HasStarCellsV) { ResolveStar(DefinitionsV, constraint.Height); }
+                                if (HasStarCellsU) { ResolveStar(DefinitionsU, innerAvailableSize.Width); }
+                                MeasureCellsGroup(extData.CellGroup3, false, false);
+                                if (HasStarCellsV) { ResolveStar(DefinitionsV, innerAvailableSize.Height); }
                             }
                             else
                             {
@@ -462,7 +499,7 @@ namespace Avalonia.Controls
                                 double[] group2MinSizes = CacheMinSizes(extData.CellGroup2, false);
                                 double[] group3MinSizes = CacheMinSizes(extData.CellGroup3, true);
 
-                                MeasureCellsGroup(extData.CellGroup2, constraint, false, true);
+                                MeasureCellsGroup(extData.CellGroup2, false, true);
 
                                 do
                                 {
@@ -472,25 +509,25 @@ namespace Avalonia.Controls
                                         ApplyCachedMinSizes(group3MinSizes, true);
                                     }
 
-                                    if (HasStarCellsU) { ResolveStar(DefinitionsU, constraint.Width); }
-                                    MeasureCellsGroup(extData.CellGroup3, constraint, false, false);
+                                    if (HasStarCellsU) { ResolveStar(DefinitionsU, innerAvailableSize.Width); }
+                                    MeasureCellsGroup(extData.CellGroup3, false, false);
 
                                     // Reset cached Group2Widths
                                     ApplyCachedMinSizes(group2MinSizes, false);
 
-                                    if (HasStarCellsV) { ResolveStar(DefinitionsV, constraint.Height); }
-                                    MeasureCellsGroup(extData.CellGroup2, constraint, cnt == c_layoutLoopMaxCount, false, out hasDesiredSizeUChanged);
+                                    if (HasStarCellsV) { ResolveStar(DefinitionsV, innerAvailableSize.Height); }
+                                    MeasureCellsGroup(extData.CellGroup2, cnt == c_layoutLoopMaxCount, false, out hasDesiredSizeUChanged);
                                 }
                                 while (hasDesiredSizeUChanged && ++cnt <= c_layoutLoopMaxCount);
                             }
                         }
                     }
 
-                    MeasureCellsGroup(extData.CellGroup4, constraint, false, false);
+                    MeasureCellsGroup(extData.CellGroup4, false, false);
 
                     gridDesiredSize = new Size(
-                            CalculateDesiredSize(DefinitionsU),
-                            CalculateDesiredSize(DefinitionsV));
+                        CalculateDesiredSize(DefinitionsU) + ColumnSpacing * (DefinitionsU.Count - 1),
+                        CalculateDesiredSize(DefinitionsV) + RowSpacing * (DefinitionsV.Count - 1));
                 }
             }
             finally
@@ -511,35 +548,31 @@ namespace Avalonia.Controls
             {
                 ArrangeOverrideInProgress = true;
 
-                if (_data == null)
+                if (_extData is null)
                 {
-                    var children = this.Children;
+                    var children = Children;
 
                     for (int i = 0, count = children.Count; i < count; ++i)
                     {
                         var child = children[i];
-                        if (child != null)
-                        {
-                            child.Arrange(new Rect(arrangeSize));
-                        }
+                        child.Arrange(new Rect(arrangeSize));
                     }
                 }
                 else
                 {
                     Debug.Assert(DefinitionsU.Count > 0 && DefinitionsV.Count > 0);
+                    double rowSpacing = RowSpacing;
+                    double columnSpacing = ColumnSpacing;
+                    double combinedRowSpacing = rowSpacing * (DefinitionsV.Count - 1);
+                    double combinedColumnSpacing = columnSpacing * (DefinitionsU.Count - 1);
+                    SetFinalSize(DefinitionsU, arrangeSize.Width - combinedColumnSpacing, true);
+                    SetFinalSize(DefinitionsV, arrangeSize.Height - combinedRowSpacing, false);
 
-                    SetFinalSize(DefinitionsU, arrangeSize.Width, true);
-                    SetFinalSize(DefinitionsV, arrangeSize.Height, false);
-
-                    var children = this.Children;
+                    var children = Children;
 
                     for (int currentCell = 0; currentCell < PrivateCells.Length; ++currentCell)
                     {
                         var cell = children[currentCell];
-                        if (cell == null)
-                        {
-                            continue;
-                        }
 
                         int columnIndex = PrivateCells[currentCell].ColumnIndex;
                         int rowIndex = PrivateCells[currentCell].RowIndex;
@@ -547,14 +580,12 @@ namespace Avalonia.Controls
                         int rowSpan = PrivateCells[currentCell].RowSpan;
 
                         Rect cellRect = new Rect(
-                            columnIndex == 0 ? 0.0 : DefinitionsU[columnIndex].FinalOffset,
-                            rowIndex == 0 ? 0.0 : DefinitionsV[rowIndex].FinalOffset,
-                            GetFinalSizeForRange(DefinitionsU, columnIndex, columnSpan),
-                            GetFinalSizeForRange(DefinitionsV, rowIndex, rowSpan));
-
+                            columnIndex == 0 ? 0d : DefinitionsU[columnIndex].FinalOffset,
+                            rowIndex == 0 ? 0d : DefinitionsV[rowIndex].FinalOffset,
+                            GetFinalSizeForRange(DefinitionsU, columnIndex, columnSpan, columnSpacing),
+                            GetFinalSizeForRange(DefinitionsV, rowIndex, rowSpan, rowSpacing));
 
                         cell.Arrange(cellRect);
-
                     }
 
                     //  update render bound on grid lines renderer visual
@@ -573,7 +604,7 @@ namespace Avalonia.Controls
         /// <summary>
         /// <see cref="Panel.ChildrenChanged"/>
         /// </summary>
-        protected override void ChildrenChanged(object sender, NotifyCollectionChangedEventArgs e)
+        protected override void ChildrenChanged(object? sender, NotifyCollectionChangedEventArgs e)
         {
             CellsStructureDirty = true;
             base.ChildrenChanged(sender, e);
@@ -598,7 +629,7 @@ namespace Avalonia.Controls
         {
             double value = 0.0;
 
-            Contract.Requires<NullReferenceException>(_data != null);
+            Debug.Assert(_extData != null);
 
             //  actual value calculations require structure to be up-to-date
             if (!ColumnDefinitionsDirty)
@@ -620,7 +651,7 @@ namespace Avalonia.Controls
         {
             double value = 0.0;
 
-            Contract.Requires<NullReferenceException>(_data != null);
+            Debug.Assert(_extData != null);
 
             //  actual value calculations require structure to be up-to-date
             if (!RowDefinitionsDirty)
@@ -637,8 +668,8 @@ namespace Avalonia.Controls
         /// </summary>
         internal bool MeasureOverrideInProgress
         {
-            get { return CheckFlags(Flags.MeasureOverrideInProgress); }
-            set { SetFlags(value, Flags.MeasureOverrideInProgress); }
+            get => CheckFlags(Flags.MeasureOverrideInProgress);
+            set => SetFlags(value, Flags.MeasureOverrideInProgress);
         }
 
         /// <summary>
@@ -646,25 +677,27 @@ namespace Avalonia.Controls
         /// </summary>
         internal bool ArrangeOverrideInProgress
         {
-            get { return CheckFlags(Flags.ArrangeOverrideInProgress); }
-            set { SetFlags(value, Flags.ArrangeOverrideInProgress); }
+            get => CheckFlags(Flags.ArrangeOverrideInProgress);
+            set => SetFlags(value, Flags.ArrangeOverrideInProgress);
         }
 
         /// <summary>
         /// Convenience accessor to ValidDefinitionsUStructure bit flag.
         /// </summary> 
+        [MemberNotNull(nameof(_extData))]
         internal bool ColumnDefinitionsDirty
         {
-            get => ColumnDefinitions?.IsDirty ?? false;
+            get => ColumnDefinitions.IsDirty;
             set => ColumnDefinitions.IsDirty = value;
         }
 
         /// <summary>
         /// Convenience accessor to ValidDefinitionsVStructure bit flag.
         /// </summary>
+        [MemberNotNull(nameof(_extData))]
         internal bool RowDefinitionsDirty
         {
-            get => RowDefinitions?.IsDirty ?? false;
+            get => RowDefinitions.IsDirty;
             set => RowDefinitions.IsDirty = value;
         }
 
@@ -685,8 +718,10 @@ namespace Avalonia.Controls
         /// </summary>
         private void ValidateCellsCore()
         {
-            var children = this.Children;
-            ExtendedData extData = ExtData;
+            Debug.Assert(_extData is not null);
+
+            var children = Children;
+            var extData = _extData!;
 
             extData.CellCachesCollection = new CellCache[children.Count];
             extData.CellGroup1 = int.MaxValue;
@@ -701,10 +736,6 @@ namespace Avalonia.Controls
             for (int i = PrivateCells.Length - 1; i >= 0; --i)
             {
                 var child = children[i];
-                if (child == null)
-                {
-                    continue;
-                }
 
                 CellCache cell = new CellCache();
 
@@ -712,19 +743,19 @@ namespace Avalonia.Controls
                 //  Read indices from the corresponding properties:
                 //      clamp to value < number_of_columns
                 //      column >= 0 is guaranteed by property value validation callback
-                cell.ColumnIndex = Math.Min(GetColumn((Control)child), DefinitionsU.Count - 1);
+                cell.ColumnIndex = Math.Min(GetColumn(child), DefinitionsU.Count - 1);
                 //      clamp to value < number_of_rows
                 //      row >= 0 is guaranteed by property value validation callback
-                cell.RowIndex = Math.Min(GetRow((Control)child), DefinitionsV.Count - 1);
+                cell.RowIndex = Math.Min(GetRow(child), DefinitionsV.Count - 1);
 
                 //  Read span properties:
                 //      clamp to not exceed beyond right side of the grid
                 //      column_span > 0 is guaranteed by property value validation callback
-                cell.ColumnSpan = Math.Min(GetColumnSpan((Control)child), DefinitionsU.Count - cell.ColumnIndex);
+                cell.ColumnSpan = Math.Min(GetColumnSpan(child), DefinitionsU.Count - cell.ColumnIndex);
 
                 //      clamp to not exceed beyond bottom side of the grid
                 //      row_span > 0 is guaranteed by property value validation callback
-                cell.RowSpan = Math.Min(GetRowSpan((Control)child), DefinitionsV.Count - cell.RowIndex);
+                cell.RowSpan = Math.Min(GetRowSpan(child), DefinitionsV.Count - cell.RowIndex);
 
                 Debug.Assert(0 <= cell.ColumnIndex && cell.ColumnIndex < DefinitionsU.Count);
                 Debug.Assert(0 <= cell.RowIndex && cell.RowIndex < DefinitionsV.Count);
@@ -791,7 +822,7 @@ namespace Avalonia.Controls
         {
             if (ColumnDefinitionsDirty)
             {
-                ExtendedData extData = ExtData;
+                var extData = _extData;
 
                 if (extData.ColumnDefinitions == null)
                 {
@@ -817,7 +848,7 @@ namespace Avalonia.Controls
                 ColumnDefinitionsDirty = false;
             }
 
-            Debug.Assert(ExtData.DefinitionsU != null && ExtData.DefinitionsU.Count > 0);
+            Debug.Assert(_extData is { DefinitionsU.Count: > 0 });
         }
 
         /// <summary>
@@ -832,7 +863,7 @@ namespace Avalonia.Controls
         {
             if (RowDefinitionsDirty)
             {
-                ExtendedData extData = ExtData;
+                var extData = _extData;
 
                 if (extData.RowDefinitions == null)
                 {
@@ -858,7 +889,7 @@ namespace Avalonia.Controls
                 RowDefinitionsDirty = false;
             }
 
-            Debug.Assert(ExtData.DefinitionsV != null && ExtData.DefinitionsV.Count > 0);
+            Debug.Assert(_extData is { DefinitionsV.Count: > 0 });
         }
 
         /// <summary>
@@ -927,11 +958,11 @@ namespace Avalonia.Controls
             {
                 if (isRows)
                 {
-                    minSizes[PrivateCells[i].RowIndex] = DefinitionsV[PrivateCells[i].RowIndex].MinSize;
+                    minSizes[PrivateCells[i].RowIndex] = DefinitionsV[PrivateCells[i].RowIndex].RawMinSize;
                 }
                 else
                 {
-                    minSizes[PrivateCells[i].ColumnIndex] = DefinitionsU[PrivateCells[i].ColumnIndex].MinSize;
+                    minSizes[PrivateCells[i].ColumnIndex] = DefinitionsU[PrivateCells[i].ColumnIndex].RawMinSize;
                 }
 
                 i = PrivateCells[i].Next;
@@ -960,28 +991,23 @@ namespace Avalonia.Controls
 
         private void MeasureCellsGroup(
             int cellsHead,
-            Size referenceSize,
             bool ignoreDesiredSizeU,
             bool forceInfinityV)
         {
-            bool unusedHasDesiredSizeUChanged;
-            MeasureCellsGroup(cellsHead, referenceSize, ignoreDesiredSizeU, forceInfinityV, out unusedHasDesiredSizeUChanged);
+            MeasureCellsGroup(cellsHead, ignoreDesiredSizeU, forceInfinityV, out _);
         }
 
         /// <summary>
         /// Measures one group of cells.
         /// </summary>
         /// <param name="cellsHead">Head index of the cells chain.</param>
-        /// <param name="referenceSize">Reference size for spanned cells
-        /// calculations.</param>
         /// <param name="ignoreDesiredSizeU">When "true" cells' desired
         /// width is not registered in columns.</param>
         /// <param name="forceInfinityV">Passed through to MeasureCell.
         /// When "true" cells' desired height is not registered in rows.</param>
-        /// <param name="hasDesiredSizeUChanged">return true when desired size has changed</param>
+        /// <param name="hasDesiredSizeUChanged">When the method exits, indicates whether the desired size has changed.</param>
         private void MeasureCellsGroup(
             int cellsHead,
-            Size referenceSize,
             bool ignoreDesiredSizeU,
             bool forceInfinityV,
             out bool hasDesiredSizeUChanged)
@@ -993,8 +1019,8 @@ namespace Avalonia.Controls
                 return;
             }
 
-            var children = this.Children;
-            Hashtable spanStore = null;
+            var children = Children;
+            Hashtable? spanStore = null;
             bool ignoreDesiredSizeV = forceInfinityV;
 
             int i = cellsHead;
@@ -1048,14 +1074,14 @@ namespace Avalonia.Controls
                 foreach (DictionaryEntry e in spanStore)
                 {
                     SpanKey key = (SpanKey)e.Key;
-                    double requestedSize = (double)e.Value;
+                    double desiredSize = (double)e.Value!;
 
                     EnsureMinSizeInDefinitionRange(
                         key.U ? DefinitionsU : DefinitionsV,
                         key.Start,
                         key.Count,
-                        requestedSize,
-                        key.U ? referenceSize.Width : referenceSize.Height);
+                        key.U ? ColumnSpacing : RowSpacing,
+                        desiredSize);
                 }
             }
         }
@@ -1069,7 +1095,7 @@ namespace Avalonia.Controls
         /// <param name="u"><c>true</c> if this is a column span. <c>false</c> if this is a row span.</param>
         /// <param name="value">Value to store. If an entry already exists the biggest value is stored.</param>
         private static void RegisterSpan(
-            ref Hashtable store,
+            ref Hashtable? store,
             int start,
             int count,
             bool u,
@@ -1081,7 +1107,7 @@ namespace Avalonia.Controls
             }
 
             SpanKey key = new SpanKey(start, count, u);
-            object o = store[key];
+            object? o = store[key];
 
             if (o == null
                 || value > (double)o)
@@ -1100,8 +1126,6 @@ namespace Avalonia.Controls
             int cell,
             bool forceInfinityV)
         {
-
-
             double cellMeasureWidth;
             double cellMeasureHeight;
 
@@ -1117,9 +1141,10 @@ namespace Avalonia.Controls
             {
                 //  otherwise...
                 cellMeasureWidth = GetMeasureSizeForRange(
-                                        DefinitionsU,
-                                        PrivateCells[cell].ColumnIndex,
-                                        PrivateCells[cell].ColumnSpan);
+                    DefinitionsU,
+                    PrivateCells[cell].ColumnIndex,
+                    PrivateCells[cell].ColumnSpan,
+                    ColumnSpacing);
             }
 
             if (forceInfinityV)
@@ -1137,21 +1162,16 @@ namespace Avalonia.Controls
             else
             {
                 cellMeasureHeight = GetMeasureSizeForRange(
-                                        DefinitionsV,
-                                        PrivateCells[cell].RowIndex,
-                                        PrivateCells[cell].RowSpan);
+                    DefinitionsV,
+                    PrivateCells[cell].RowIndex,
+                    PrivateCells[cell].RowSpan,
+                    RowSpacing);
             }
 
 
-            var child = this.Children[cell];
-            if (child != null)
-            {
-                Size childConstraint = new Size(cellMeasureWidth, cellMeasureHeight);
-                child.Measure(childConstraint);
-            }
-
-
-
+            var child = Children[cell];
+            Size childConstraint = new Size(cellMeasureWidth, cellMeasureHeight);
+            child.Measure(childConstraint);
         }
 
         /// <summary>
@@ -1160,28 +1180,32 @@ namespace Avalonia.Controls
         /// <param name="definitions">Source array of definitions to read values from.</param>
         /// <param name="start">Starting index of the range.</param>
         /// <param name="count">Number of definitions included in the range.</param>
+        /// <param name="spacing"><see cref="ColumnSpacing"/> or <see cref="RowSpacing"/></param>
         /// <returns>Calculated measure size.</returns>
         /// <remarks>
         /// For "Auto" definitions MinWidth is used in place of PreferredSize.
         /// </remarks>
-        private double GetMeasureSizeForRange(
+        private static double GetMeasureSizeForRange(
             IReadOnlyList<DefinitionBase> definitions,
             int start,
-            int count)
+            int count,
+            double spacing)
         {
             Debug.Assert(0 < count && 0 <= start && (start + count) <= definitions.Count);
 
-            double measureSize = 0;
+            double measureSize = -spacing;
             int i = start + count - 1;
 
             do
             {
-                measureSize += (definitions[i].SizeType == LayoutTimeSizeType.Auto)
-                    ? definitions[i].MinSize
-                    : definitions[i].MeasureSize;
+                measureSize +=
+                    spacing +
+                    (definitions[i].SizeType == LayoutTimeSizeType.Auto ?
+                    definitions[i].MinSize :
+                    definitions[i].MeasureSize);
             } while (--i >= start);
 
-            return (measureSize);
+            return measureSize;
         }
 
         /// <summary>
@@ -1191,7 +1215,7 @@ namespace Avalonia.Controls
         /// <param name="start">Starting index of the range.</param>
         /// <param name="count">Number of definitions included in the range.</param>
         /// <returns>Length type for given range.</returns>
-        private LayoutTimeSizeType GetLengthTypeForRange(
+        private static LayoutTimeSizeType GetLengthTypeForRange(
             IReadOnlyList<DefinitionBase> definitions,
             int start,
             int count)
@@ -1212,24 +1236,27 @@ namespace Avalonia.Controls
         /// <summary>
         /// Distributes min size back to definition array's range.
         /// </summary>
+        /// <param name="definitions">Array of definitions to process.</param>
         /// <param name="start">Start of the range.</param>
         /// <param name="count">Number of items in the range.</param>
-        /// <param name="requestedSize">Minimum size that should "fit" into the definitions range.</param>
-        /// <param name="definitions">Definition array receiving distribution.</param>
-        /// <param name="percentReferenceSize">Size used to resolve percentages.</param>
+        /// <param name="spacing"><see cref="ColumnSpacing"/> or <see cref="RowSpacing"/></param>
+        /// <param name="desiredSize">Minimum size that should "fit" into the definitions range.</param>
         private void EnsureMinSizeInDefinitionRange(
             IReadOnlyList<DefinitionBase> definitions,
             int start,
             int count,
-            double requestedSize,
-            double percentReferenceSize)
+            double spacing,
+            double desiredSize)
         {
             Debug.Assert(1 < count && 0 <= start && (start + count) <= definitions.Count);
+
+            // The spacing between definitions that this element spans through must not be distributed
+            double requestedSize = Math.Max((desiredSize - spacing * (count - 1)), 0.0);
 
             //  avoid processing when asked to distribute "0"
             if (!MathUtilities.IsZero(requestedSize))
             {
-                DefinitionBase[] tempDefinitions = TempDefinitions; //  temp array used to remember definitions for sorting
+                DefinitionBase?[] tempDefinitions = TempDefinitions; //  temp array used to remember definitions for sorting
                 int end = start + count;
                 int autoDefinitionsCount = 0;
                 double rangeMinSize = 0;
@@ -1287,25 +1314,30 @@ namespace Avalonia.Controls
                         Array.Sort(tempDefinitions, 0, count, s_spanPreferredDistributionOrderComparer);
                         for (i = 0, sizeToDistribute = requestedSize; i < autoDefinitionsCount; ++i)
                         {
+                            var tempDefinition = tempDefinitions[i]!;
+
                             //  sanity check: only auto definitions allowed in this loop
-                            Debug.Assert(tempDefinitions[i].UserSize.IsAuto);
+                            Debug.Assert(tempDefinition.UserSize.IsAuto);
 
                             //  adjust sizeToDistribute value by subtracting auto definition min size
-                            sizeToDistribute -= (tempDefinitions[i].MinSize);
+                            sizeToDistribute -= (tempDefinition.MinSize);
                         }
 
                         for (; i < count; ++i)
                         {
-                            //  sanity check: no auto definitions allowed in this loop
-                            Debug.Assert(!tempDefinitions[i].UserSize.IsAuto);
+                            var tempDefinition = tempDefinitions[i]!;
 
-                            double newMinSize = Math.Min(sizeToDistribute / (count - i), tempDefinitions[i].PreferredSize);
-                            if (newMinSize > tempDefinitions[i].MinSize) { tempDefinitions[i].UpdateMinSize(newMinSize); }
+                            //  sanity check: no auto definitions allowed in this loop
+                            Debug.Assert(!tempDefinition.UserSize.IsAuto);
+
+                            double newMinSize = Math.Min(sizeToDistribute / (count - i), tempDefinition.PreferredSize);
+                            if (newMinSize > tempDefinition.MinSize) { tempDefinition.UpdateMinSize(newMinSize); }
                             sizeToDistribute -= newMinSize;
                         }
 
-                        //  sanity check: requested size must all be distributed
-                        Debug.Assert(MathUtilities.IsZero(sizeToDistribute));
+                        //  sanity check: requested size must all be distributed, up to a rounding residual
+                        //  relative to the requested size
+                        Debug.Assert(MathUtilities.AreClose(requestedSize - sizeToDistribute, requestedSize));
                     }
                     else if (requestedSize <= rangeMaxSize)
                     {
@@ -1324,28 +1356,33 @@ namespace Avalonia.Controls
                         Array.Sort(tempDefinitions, 0, count, s_spanMaxDistributionOrderComparer);
                         for (i = 0, sizeToDistribute = requestedSize - rangePreferredSize; i < count - autoDefinitionsCount; ++i)
                         {
-                            //  sanity check: no auto definitions allowed in this loop
-                            Debug.Assert(!tempDefinitions[i].UserSize.IsAuto);
+                            var tempDefinition = tempDefinitions[i]!;
 
-                            double preferredSize = tempDefinitions[i].PreferredSize;
+                            //  sanity check: no auto definitions allowed in this loop
+                            Debug.Assert(!tempDefinition.UserSize.IsAuto);
+
+                            double preferredSize = tempDefinition.PreferredSize;
                             double newMinSize = preferredSize + sizeToDistribute / (count - autoDefinitionsCount - i);
-                            tempDefinitions[i].UpdateMinSize(Math.Min(newMinSize, tempDefinitions[i].SizeCache));
-                            sizeToDistribute -= (tempDefinitions[i].MinSize - preferredSize);
+                            tempDefinition.UpdateMinSize(Math.Min(newMinSize, tempDefinition.SizeCache));
+                            sizeToDistribute -= (tempDefinition.MinSize - preferredSize);
                         }
 
                         for (; i < count; ++i)
                         {
-                            //  sanity check: only auto definitions allowed in this loop
-                            Debug.Assert(tempDefinitions[i].UserSize.IsAuto);
+                            var tempDefinition = tempDefinitions[i]!;
 
-                            double preferredSize = tempDefinitions[i].MinSize;
+                            //  sanity check: only auto definitions allowed in this loop
+                            Debug.Assert(tempDefinition.UserSize.IsAuto);
+
+                            double preferredSize = tempDefinition.MinSize;
                             double newMinSize = preferredSize + sizeToDistribute / (count - i);
-                            tempDefinitions[i].UpdateMinSize(Math.Min(newMinSize, tempDefinitions[i].SizeCache));
-                            sizeToDistribute -= (tempDefinitions[i].MinSize - preferredSize);
+                            tempDefinition.UpdateMinSize(Math.Min(newMinSize, tempDefinition.SizeCache));
+                            sizeToDistribute -= (tempDefinition.MinSize - preferredSize);
                         }
 
-                        //  sanity check: requested size must all be distributed
-                        Debug.Assert(MathUtilities.IsZero(sizeToDistribute));
+                        //  sanity check: requested size must all be distributed, up to a rounding residual
+                        //  relative to the requested size
+                        Debug.Assert(MathUtilities.AreClose(requestedSize - sizeToDistribute, requestedSize));
                     }
                     else
                     {
@@ -1375,8 +1412,10 @@ namespace Avalonia.Controls
 
                             for (int i = 0; i < count; ++i)
                             {
-                                double deltaSize = (maxMaxSize - tempDefinitions[i].SizeCache) * sizeToDistribute / totalRemainingSize;
-                                tempDefinitions[i].UpdateMinSize(tempDefinitions[i].SizeCache + deltaSize);
+                                var tempDefinition = tempDefinitions[i]!;
+
+                                double deltaSize = (maxMaxSize - tempDefinition.SizeCache) * sizeToDistribute / totalRemainingSize;
+                                tempDefinition.UpdateMinSize(tempDefinition.SizeCache + deltaSize);
                             }
                         }
                         else
@@ -1387,7 +1426,7 @@ namespace Avalonia.Controls
                             //
                             for (int i = 0; i < count; ++i)
                             {
-                                tempDefinitions[i].UpdateMinSize(equalSize);
+                                tempDefinitions[i]!.UpdateMinSize(equalSize);
                             }
                         }
                     }
@@ -1428,7 +1467,7 @@ namespace Avalonia.Controls
             double availableSize)
         {
             int defCount = definitions.Count;
-            DefinitionBase[] tempDefinitions = TempDefinitions;
+            DefinitionBase?[] tempDefinitions = TempDefinitions;
             int minCount = 0, maxCount = 0;
             double takenSize = 0;
             double totalStarWeight = 0.0;
@@ -1559,8 +1598,8 @@ namespace Avalonia.Controls
                         remainingStarWeight = totalStarWeight - takenStarWeight;
                     }
 
-                    double minRatio = (minCount > 0) ? tempDefinitions[minCount - 1].MeasureSize : Double.PositiveInfinity;
-                    double maxRatio = (maxCount > 0) ? tempDefinitions[defCount + maxCount - 1].SizeCache : -1.0;
+                    double minRatio = (minCount > 0) ? tempDefinitions[minCount - 1]!.MeasureSize : Double.PositiveInfinity;
+                    double maxRatio = (maxCount > 0) ? tempDefinitions[defCount + maxCount - 1]!.SizeCache : -1.0;
 
                     // choose the def with larger ratio to the current proportion ("max discrepancy")
                     double proportion = remainingStarWeight / remainingAvailableSize;
@@ -1578,13 +1617,13 @@ namespace Avalonia.Controls
                     double resolvedSize;
                     if (chooseMin == true)
                     {
-                        resolvedDef = tempDefinitions[minCount - 1];
+                        resolvedDef = tempDefinitions[minCount - 1]!;
                         resolvedSize = resolvedDef.MinSize;
                         --minCount;
                     }
                     else
                     {
-                        resolvedDef = tempDefinitions[defCount + maxCount - 1];
+                        resolvedDef = tempDefinitions[defCount + maxCount - 1]!;
                         resolvedSize = Math.Max(resolvedDef.MinSize, resolvedDef.UserMaxSize);
                         --maxCount;
                     }
@@ -1602,15 +1641,15 @@ namespace Avalonia.Controls
 
                     // advance to the next candidate defs, removing ones that have been resolved.
                     // Both counts are advanced, as a def might appear in both lists.
-                    while (minCount > 0 && tempDefinitions[minCount - 1].MeasureSize < 0.0)
+                    while (minCount > 0 && tempDefinitions[minCount - 1]!.MeasureSize < 0.0)
                     {
                         --minCount;
-                        tempDefinitions[minCount] = null;
+                        tempDefinitions[minCount] = null!;
                     }
-                    while (maxCount > 0 && tempDefinitions[defCount + maxCount - 1].MeasureSize < 0.0)
+                    while (maxCount > 0 && tempDefinitions[defCount + maxCount - 1]!.MeasureSize < 0.0)
                     {
                         --maxCount;
-                        tempDefinitions[defCount + maxCount] = null;
+                        tempDefinitions[defCount + maxCount] = null!;
                     }
                 }
 
@@ -1636,8 +1675,7 @@ namespace Avalonia.Controls
                     // resolved as 'min'.   Their allocation can be increased to make up the gap.
                     for (int i = minCount; i < minCountPhase2; ++i)
                     {
-                        DefinitionBase def = tempDefinitions[i];
-                        if (def != null)
+                        if (tempDefinitions[i] is { } def)
                         {
                             def.MeasureSize = 1.0;      // mark as 'not yet resolved'
                             ++starCount;
@@ -1652,8 +1690,7 @@ namespace Avalonia.Controls
                     // resolved as 'max'.   Their allocation can be decreased to make up the gap.
                     for (int i = maxCount; i < maxCountPhase2; ++i)
                     {
-                        DefinitionBase def = tempDefinitions[defCount + i];
-                        if (def != null)
+                        if (tempDefinitions[defCount + i] is { } def)
                         {
                             def.MeasureSize = 1.0;      // mark as 'not yet resolved'
                             ++starCount;
@@ -1694,7 +1731,7 @@ namespace Avalonia.Controls
                 totalStarWeight = 0.0;
                 for (int i = 0; i < starCount; ++i)
                 {
-                    DefinitionBase def = tempDefinitions[i];
+                    DefinitionBase def = tempDefinitions[i]!;
                     totalStarWeight += def.MeasureSize;
                     def.SizeCache = totalStarWeight;
                 }
@@ -1702,7 +1739,7 @@ namespace Avalonia.Controls
                 // resolve the defs, in decreasing order of weight
                 for (int i = starCount - 1; i >= 0; --i)
                 {
-                    DefinitionBase def = tempDefinitions[i];
+                    DefinitionBase def = tempDefinitions[i]!;
                     double resolvedSize = (def.MeasureSize > 0.0) ? Math.Max(availableSize - takenSize, 0.0) * (def.MeasureSize / def.SizeCache) : 0.0;
 
                     // min and max should have no effect by now, but just in case...
@@ -1720,7 +1757,7 @@ namespace Avalonia.Controls
         /// </summary>
         /// <param name="definitions">Array of definitions to use for calculations.</param>
         /// <returns>Desired size.</returns>
-        private double CalculateDesiredSize(
+        private static double CalculateDesiredSize(
             IReadOnlyList<DefinitionBase> definitions)
         {
             double desiredSize = 0;
@@ -2094,9 +2131,9 @@ namespace Avalonia.Controls
             {
                 // DpiScale dpiScale = GetDpi();
                 // double dpi = columns ? dpiScale.DpiScaleX : dpiScale.DpiScaleY;
-                var dpi = (VisualRoot as Layout.ILayoutRoot)?.LayoutScaling ?? 1.0;
+                var dpi = this.GetLayoutRoot()?.LayoutScaling ?? 1.0;
                 double[] roundingErrors = RoundingErrors;
-                double roundedTakenSize = 0.0;
+                double roundedTakenSize = 0;
 
                 // round each of the allocated sizes, keeping track of the deltas
                 for (int i = 0; i < definitions.Count; ++i)
@@ -2199,11 +2236,12 @@ namespace Avalonia.Controls
                 }
             }
 
+            double spacing = columns ? ColumnSpacing : RowSpacing;
             // Phase 6.  Compute final offsets
             definitions[0].FinalOffset = 0.0;
             for (int i = 0; i < definitions.Count; ++i)
             {
-                definitions[(i + 1) % definitions.Count].FinalOffset = definitions[i].FinalOffset + definitions[i].SizeCache;
+                definitions[(i + 1) % definitions.Count].FinalOffset = definitions[i].FinalOffset + definitions[i].SizeCache + spacing;
             }
         }
 
@@ -2255,45 +2293,28 @@ namespace Avalonia.Controls
         }
 
         /// <summary>
-        /// Sorts row/column indices by rounding error if layout rounding is applied.
-        /// </summary>
-        /// <param name="x">Index, rounding error pair</param>
-        /// <param name="y">Index, rounding error pair</param>
-        /// <returns>1 if x.Value > y.Value, 0 if equal, -1 otherwise</returns>
-        private static int CompareRoundingErrors(KeyValuePair<int, double> x, KeyValuePair<int, double> y)
-        {
-            if (x.Value < y.Value)
-            {
-                return -1;
-            }
-            else if (x.Value > y.Value)
-            {
-                return 1;
-            }
-            return 0;
-        }
-
-        /// <summary>
         /// Calculates final (aka arrange) size for given range.
         /// </summary>
         /// <param name="definitions">Array of definitions to process.</param>
         /// <param name="start">Start of the range.</param>
         /// <param name="count">Number of items in the range.</param>
+        /// <param name="spacing"><see cref="ColumnSpacing"/> or <see cref="RowSpacing"/></param>
         /// <returns>Final size.</returns>
-        private double GetFinalSizeForRange(
+        private static double GetFinalSizeForRange(
             IReadOnlyList<DefinitionBase> definitions,
             int start,
-            int count)
+            int count,
+            double spacing)
         {
-            double size = 0;
+            double size = -spacing;
             int i = start + count - 1;
 
             do
             {
-                size += definitions[i].SizeCache;
+                size += spacing + definitions[i].SizeCache;
             } while (--i >= start);
 
-            return (size);
+            return size;
         }
 
         /// <summary>
@@ -2301,8 +2322,7 @@ namespace Avalonia.Controls
         /// </summary>
         private void SetValid()
         {
-            ExtendedData extData = ExtData;
-            if (extData != null)
+            if (_extData is { } extData)
             {
                 //                for (int i = 0; i < PrivateColumnCount; ++i) DefinitionsU[i].SetValid ();
                 //                for (int i = 0; i < PrivateRowCount; ++i) DefinitionsV[i].SetValid ();
@@ -2321,7 +2341,7 @@ namespace Avalonia.Controls
         /// by adding / removing GridLinesRenderer visual.
         /// Returns a reference to GridLinesRenderer visual or null.
         /// </summary>
-        private GridLinesRenderer EnsureGridLinesRenderer()
+        private GridLinesRenderer? EnsureGridLinesRenderer()
         {
             //
             //  synchronize the state
@@ -2329,12 +2349,12 @@ namespace Avalonia.Controls
             if (ShowGridLines && (_gridLinesRenderer == null))
             {
                 _gridLinesRenderer = new GridLinesRenderer();
-                this.VisualChildren.Add(_gridLinesRenderer);
+                VisualChildren.Add(_gridLinesRenderer);
             }
 
             if ((!ShowGridLines) && (_gridLinesRenderer != null))
             {
-                this.VisualChildren.Add(_gridLinesRenderer);
+                VisualChildren.Remove(_gridLinesRenderer);
                 _gridLinesRenderer = null;
             }
 
@@ -2363,24 +2383,33 @@ namespace Avalonia.Controls
         {
             Grid grid = (Grid)d;
 
-            if (grid.ExtData != null    // trivial grid is 1 by 1. there is no grid lines anyway
+            if (grid._extData != null    // trivial grid is 1 by 1. there is no grid lines anyway
                 && grid.ListenToNotifications)
             {
-                grid.InvalidateVisual();
+                grid.InvalidateArrange();
             }
 
-            grid.SetFlags((bool)e.NewValue, Flags.ShowGridLinesPropertyValue);
+            grid.SetFlags((bool)e.NewValue!, Flags.ShowGridLinesPropertyValue);
+        }
+
+        private static void OnSpacingPropertyChanged(AvaloniaObject d, AvaloniaPropertyChangedEventArgs e)
+        {
+            Grid grid = (Grid)d;
+
+            if (grid._extData != null
+                && grid.ListenToNotifications)
+            {
+                grid.CellsStructureDirty = true;
+            }
         }
 
         private static void OnCellAttachedPropertyChanged(AvaloniaObject d, AvaloniaPropertyChangedEventArgs e)
         {
-            Visual child = d as Visual;
-
-            if (child != null)
+            if (d is Visual child)
             {
-                Grid grid = child.GetVisualParent<Grid>();
+                Grid? grid = child.GetVisualParent<Grid>();
                 if (grid != null
-                    && grid.ExtData != null
+                    && grid._extData != null
                     && grid.ListenToNotifications)
                 {
                     grid.CellsStructureDirty = true;
@@ -2395,7 +2424,7 @@ namespace Avalonia.Controls
         /// true if one or both of x and y are null, in which case result holds
         /// the relative sort order.
         /// </returns>
-        private static bool CompareNullRefs(object x, object y, out int result)
+        private static bool CompareNullRefs([NotNullWhen(false)] object? x, [NotNullWhen(false)] object? y, out int result)
         {
             result = 2;
 
@@ -2426,7 +2455,7 @@ namespace Avalonia.Controls
         /// </summary>
         private IReadOnlyList<DefinitionBase> DefinitionsU
         {
-            get { return (ExtData.DefinitionsU); }
+            get => _extData!.DefinitionsU!;
         }
 
         /// <summary>
@@ -2434,23 +2463,25 @@ namespace Avalonia.Controls
         /// </summary>
         private IReadOnlyList<DefinitionBase> DefinitionsV
         {
-            get { return (ExtData.DefinitionsV); }
+            get => _extData!.DefinitionsV!;
         }
 
         /// <summary>
         /// Helper accessor to layout time array of definitions.
         /// </summary>
-        private DefinitionBase[] TempDefinitions
+        private DefinitionBase?[] TempDefinitions
         {
             get
             {
-                ExtendedData extData = ExtData;
+                Debug.Assert(_extData is not null);
+
+                var extData = _extData!;
                 int requiredLength = Math.Max(DefinitionsU.Count, DefinitionsV.Count) * 2;
 
                 if (extData.TempDefinitions == null
                     || extData.TempDefinitions.Length < requiredLength)
                 {
-                    WeakReference tempDefinitionsWeakRef = (WeakReference)Thread.GetData(s_tempDefinitionsDataSlot);
+                    WeakReference? tempDefinitionsWeakRef = (WeakReference?)Thread.GetData(s_tempDefinitionsDataSlot);
                     if (tempDefinitionsWeakRef == null)
                     {
                         extData.TempDefinitions = new DefinitionBase[requiredLength];
@@ -2458,7 +2489,7 @@ namespace Avalonia.Controls
                     }
                     else
                     {
-                        extData.TempDefinitions = (DefinitionBase[])tempDefinitionsWeakRef.Target;
+                        extData.TempDefinitions = (DefinitionBase[]?)tempDefinitionsWeakRef.Target;
                         if (extData.TempDefinitions == null
                             || extData.TempDefinitions.Length < requiredLength)
                         {
@@ -2515,7 +2546,7 @@ namespace Avalonia.Controls
         /// </summary>
         private CellCache[] PrivateCells
         {
-            get { return (ExtData.CellCachesCollection); }
+            get => _extData!.CellCachesCollection!;
         }
 
         /// <summary>
@@ -2523,8 +2554,8 @@ namespace Avalonia.Controls
         /// </summary>
         private bool CellsStructureDirty
         {
-            get { return !CheckFlags(Flags.ValidCellsStructure); }
-            set { SetFlags(!value, Flags.ValidCellsStructure); }
+            get => !CheckFlags(Flags.ValidCellsStructure);
+            set => SetFlags(!value, Flags.ValidCellsStructure);
         }
 
         /// <summary>
@@ -2532,8 +2563,8 @@ namespace Avalonia.Controls
         /// </summary>
         private bool ListenToNotifications
         {
-            get { return CheckFlags(Flags.ListenToNotifications); }
-            set { SetFlags(value, Flags.ListenToNotifications); }
+            get => CheckFlags(Flags.ListenToNotifications);
+            set => SetFlags(value, Flags.ListenToNotifications);
         }
 
         /// <summary>
@@ -2541,8 +2572,8 @@ namespace Avalonia.Controls
         /// </summary>
         private bool SizeToContentU
         {
-            get { return CheckFlags(Flags.SizeToContentU); }
-            set { SetFlags(value, Flags.SizeToContentU); }
+            get => CheckFlags(Flags.SizeToContentU);
+            set => SetFlags(value, Flags.SizeToContentU);
         }
 
         /// <summary>
@@ -2550,8 +2581,8 @@ namespace Avalonia.Controls
         /// </summary>
         private bool SizeToContentV
         {
-            get { return CheckFlags(Flags.SizeToContentV); }
-            set { SetFlags(value, Flags.SizeToContentV); }
+            get => CheckFlags(Flags.SizeToContentV);
+            set => SetFlags(value, Flags.SizeToContentV);
         }
 
         /// <summary>
@@ -2559,8 +2590,8 @@ namespace Avalonia.Controls
         /// </summary>
         private bool HasStarCellsU
         {
-            get { return CheckFlags(Flags.HasStarCellsU); }
-            set { SetFlags(value, Flags.HasStarCellsU); }
+            get => CheckFlags(Flags.HasStarCellsU);
+            set => SetFlags(value, Flags.HasStarCellsU);
         }
 
         /// <summary>
@@ -2568,8 +2599,8 @@ namespace Avalonia.Controls
         /// </summary>
         private bool HasStarCellsV
         {
-            get { return CheckFlags(Flags.HasStarCellsV); }
-            set { SetFlags(value, Flags.HasStarCellsV); }
+            get => CheckFlags(Flags.HasStarCellsV);
+            set => SetFlags(value, Flags.HasStarCellsV);
         }
 
         /// <summary>
@@ -2577,22 +2608,14 @@ namespace Avalonia.Controls
         /// </summary>
         private bool HasGroup3CellsInAutoRows
         {
-            get { return CheckFlags(Flags.HasGroup3CellsInAutoRows); }
-            set { SetFlags(value, Flags.HasGroup3CellsInAutoRows); }
-        }
-
-        /// <summary>
-        /// Returns reference to extended data bag.
-        /// </summary>
-        private ExtendedData ExtData
-        {
-            get { return (_data); }
+            get => CheckFlags(Flags.HasGroup3CellsInAutoRows);
+            set => SetFlags(value, Flags.HasGroup3CellsInAutoRows);
         }
 
         /// <summary>
         /// Returns *-weight, adjusted for scale computed during Phase 1
         /// </summary>
-        static double StarWeight(DefinitionBase def, double scale)
+        private static double StarWeight(DefinitionBase def, double scale)
         {
             if (scale < 0.0)
             {
@@ -2608,17 +2631,17 @@ namespace Avalonia.Controls
         }
 
         // Extended data instantiated on demand, for non-trivial case handling only
-        private ExtendedData _data;
+        private ExtendedData? _extData;
 
         // Grid validity / property caches dirtiness flags
         private Flags _flags;
-        private GridLinesRenderer _gridLinesRenderer;
+        private GridLinesRenderer? _gridLinesRenderer;
 
         // Keeps track of definition indices.
-        int[] _definitionIndices;
+        private int[]? _definitionIndices;
 
         // Stores unrounded values and rounding errors during layout rounding.
-        double[] _roundingErrors;
+        private double[]? _roundingErrors;
 
         // 5 is an arbitrary constant chosen to end the measure loop
         private const int c_layoutLoopMaxCount = 5;
@@ -2635,23 +2658,23 @@ namespace Avalonia.Controls
         /// </summary>
         private class ExtendedData
         {
-            internal ColumnDefinitions ColumnDefinitions;  //  collection of column definitions (logical tree support)
-            internal RowDefinitions RowDefinitions;        //  collection of row definitions (logical tree support)
-            internal IReadOnlyList<DefinitionBase> DefinitionsU;    //  collection of column definitions used during calc
-            internal IReadOnlyList<DefinitionBase> DefinitionsV;    //  collection of row definitions used during calc
-            internal CellCache[] CellCachesCollection;              //  backing store for logical children
+            internal ColumnDefinitions? ColumnDefinitions;  //  collection of column definitions (logical tree support)
+            internal RowDefinitions? RowDefinitions;        //  collection of row definitions (logical tree support)
+            internal IReadOnlyList<DefinitionBase>? DefinitionsU;    //  collection of column definitions used during calc
+            internal IReadOnlyList<DefinitionBase>? DefinitionsV;    //  collection of row definitions used during calc
+            internal CellCache[]? CellCachesCollection;              //  backing store for logical children
             internal int CellGroup1;                                //  index of the first cell in first cell group
             internal int CellGroup2;                                //  index of the first cell in second cell group
             internal int CellGroup3;                                //  index of the first cell in third cell group
             internal int CellGroup4;                                //  index of the first cell in forth cell group
-            internal DefinitionBase[] TempDefinitions;              //  temporary array used during layout for various purposes
+            internal DefinitionBase?[]? TempDefinitions;              //  temporary array used during layout for various purposes
                                                                     //  TempDefinitions.Length == Max(definitionsU.Length, definitionsV.Length)
         }
 
         /// <summary>
         /// Grid validity / property caches dirtiness flags
         /// </summary>
-        [System.Flags]
+        [Flags]
         private enum Flags
         {
             //
@@ -2690,6 +2713,18 @@ namespace Avalonia.Controls
         /// </summary>
         public static readonly StyledProperty<bool> ShowGridLinesProperty =
             AvaloniaProperty.Register<Grid, bool>(nameof(ShowGridLines));
+
+        /// <summary>
+        /// Defines the <see cref="RowSpacing"/> property.
+        /// </summary>
+        public static readonly StyledProperty<double> RowSpacingProperty =
+            AvaloniaProperty.Register<Grid, double>(nameof(RowSpacing));
+
+        /// <summary>
+        /// Defines the <see cref="ColumnSpacing"/> property.
+        /// </summary>
+        public static readonly StyledProperty<double> ColumnSpacingProperty =
+            AvaloniaProperty.Register<Grid, double>(nameof(ColumnSpacing));
 
         /// <summary>
         /// Column property. This is an attached property.
@@ -2739,7 +2774,7 @@ namespace Avalonia.Controls
             AvaloniaProperty.RegisterAttached<Grid, Control, int>(
                 "ColumnSpan",
                 defaultValue: 1,
-                validate: v => v >= 0);
+                validate: v => v > 0);
 
         /// <summary>
         /// RowSpan property. This is an attached property.
@@ -2755,7 +2790,7 @@ namespace Avalonia.Controls
             AvaloniaProperty.RegisterAttached<Grid, Control, int>(
                 "RowSpan",
                 defaultValue: 1,
-                validate: v => v >= 0);
+                validate: v => v > 0);
 
         /// <summary>
         /// IsSharedSizeScope property marks scoping element for shared size.
@@ -2767,7 +2802,7 @@ namespace Avalonia.Controls
         /// <summary>
         /// LayoutTimeSizeType is used internally and reflects layout-time size type.
         /// </summary>
-        [System.Flags]
+        [Flags]
         internal enum LayoutTimeSizeType : byte
         {
             None = 0x00,
@@ -2831,9 +2866,9 @@ namespace Avalonia.Controls
             /// <summary>
             /// <see cref="object.Equals(object)"/>
             /// </summary>
-            public override bool Equals(object obj)
+            public override bool Equals(object? obj)
             {
-                SpanKey sk = obj as SpanKey;
+                SpanKey? sk = obj as SpanKey;
                 return (sk != null
                         && sk._start == _start
                         && sk._count == _count
@@ -2843,18 +2878,18 @@ namespace Avalonia.Controls
             /// <summary>
             /// Returns start index of the span.
             /// </summary>
-            internal int Start { get { return (_start); } }
+            internal int Start { get => (_start); }
 
             /// <summary>
             /// Returns span count.
             /// </summary>
-            internal int Count { get { return (_count); } }
+            internal int Count { get => (_count); }
 
             /// <summary>
             /// Returns <c>true</c> if this is a column span.
             /// <c>false</c> if this is a row span.
             /// </summary>
-            internal bool U { get { return (_u); } }
+            internal bool U { get => (_u); }
 
             private int _start;
             private int _count;
@@ -2866,10 +2901,10 @@ namespace Avalonia.Controls
         /// </summary>
         private class SpanPreferredDistributionOrderComparer : IComparer
         {
-            public int Compare(object x, object y)
+            public int Compare(object? x, object? y)
             {
-                DefinitionBase definitionX = x as DefinitionBase;
-                DefinitionBase definitionY = y as DefinitionBase;
+                DefinitionBase? definitionX = x as DefinitionBase;
+                DefinitionBase? definitionY = y as DefinitionBase;
 
                 int result;
 
@@ -2908,10 +2943,10 @@ namespace Avalonia.Controls
         /// </summary>
         private class SpanMaxDistributionOrderComparer : IComparer
         {
-            public int Compare(object x, object y)
+            public int Compare(object? x, object? y)
             {
-                DefinitionBase definitionX = x as DefinitionBase;
-                DefinitionBase definitionY = y as DefinitionBase;
+                DefinitionBase? definitionX = x as DefinitionBase;
+                DefinitionBase? definitionY = y as DefinitionBase;
 
                 int result;
 
@@ -2946,90 +2981,6 @@ namespace Avalonia.Controls
         }
 
         /// <summary>
-        /// StarDistributionOrderIndexComparer.
-        /// </summary>
-        private class StarDistributionOrderIndexComparer : IComparer
-        {
-            private readonly IReadOnlyList<DefinitionBase> definitions;
-
-            internal StarDistributionOrderIndexComparer(IReadOnlyList<DefinitionBase> definitions)
-            {
-                Contract.Requires<NullReferenceException>(definitions != null);
-                this.definitions = definitions;
-            }
-
-            public int Compare(object x, object y)
-            {
-                int? indexX = x as int?;
-                int? indexY = y as int?;
-
-                DefinitionBase definitionX = null;
-                DefinitionBase definitionY = null;
-
-                if (indexX != null)
-                {
-                    definitionX = definitions[indexX.Value];
-                }
-                if (indexY != null)
-                {
-                    definitionY = definitions[indexY.Value];
-                }
-
-                int result;
-
-                if (!CompareNullRefs(definitionX, definitionY, out result))
-                {
-                    result = definitionX.SizeCache.CompareTo(definitionY.SizeCache);
-                }
-
-                return result;
-            }
-        }
-
-        /// <summary>
-        /// DistributionOrderComparer.
-        /// </summary>
-        private class DistributionOrderIndexComparer : IComparer
-        {
-            private readonly IReadOnlyList<DefinitionBase> definitions;
-
-            internal DistributionOrderIndexComparer(IReadOnlyList<DefinitionBase> definitions)
-            {
-                Contract.Requires<NullReferenceException>(definitions != null);
-                this.definitions = definitions;
-            }
-
-            public int Compare(object x, object y)
-            {
-                int? indexX = x as int?;
-                int? indexY = y as int?;
-
-                DefinitionBase definitionX = null;
-                DefinitionBase definitionY = null;
-
-                if (indexX != null)
-                {
-                    definitionX = definitions[indexX.Value];
-                }
-                if (indexY != null)
-                {
-                    definitionY = definitions[indexY.Value];
-                }
-
-                int result;
-
-                if (!CompareNullRefs(definitionX, definitionY, out result))
-                {
-                    double xprime = definitionX.SizeCache - definitionX.MinSizeForArrange;
-                    double yprime = definitionY.SizeCache - definitionY.MinSizeForArrange;
-                    result = xprime.CompareTo(yprime);
-                }
-
-                return result;
-            }
-        }
-
-        /// <summary>
         /// RoundingErrorIndexComparer.
         /// </summary>
         private class RoundingErrorIndexComparer : IComparer
@@ -3038,11 +2989,10 @@ namespace Avalonia.Controls
 
             internal RoundingErrorIndexComparer(double[] errors)
             {
-                Contract.Requires<NullReferenceException>(errors != null);
-                this.errors = errors;
+                this.errors = errors ?? throw new ArgumentNullException(nameof(errors));
             }
 
-            public int Compare(object x, object y)
+            public int Compare(object? x, object? y)
             {
                 int? indexX = x as int?;
                 int? indexY = y as int?;
@@ -3067,10 +3017,10 @@ namespace Avalonia.Controls
         /// </summary>
         private class MinRatioComparer : IComparer
         {
-            public int Compare(object x, object y)
+            public int Compare(object? x, object? y)
             {
-                DefinitionBase definitionX = x as DefinitionBase;
-                DefinitionBase definitionY = y as DefinitionBase;
+                DefinitionBase? definitionX = x as DefinitionBase;
+                DefinitionBase? definitionY = y as DefinitionBase;
 
                 int result;
 
@@ -3090,10 +3040,10 @@ namespace Avalonia.Controls
         /// </summary>
         private class MaxRatioComparer : IComparer
         {
-            public int Compare(object x, object y)
+            public int Compare(object? x, object? y)
             {
-                DefinitionBase definitionX = x as DefinitionBase;
-                DefinitionBase definitionY = y as DefinitionBase;
+                DefinitionBase? definitionX = x as DefinitionBase;
+                DefinitionBase? definitionY = y as DefinitionBase;
 
                 int result;
 
@@ -3112,10 +3062,10 @@ namespace Avalonia.Controls
         /// </summary>
         private class StarWeightComparer : IComparer
         {
-            public int Compare(object x, object y)
+            public int Compare(object? x, object? y)
             {
-                DefinitionBase definitionX = x as DefinitionBase;
-                DefinitionBase definitionY = y as DefinitionBase;
+                DefinitionBase? definitionX = x as DefinitionBase;
+                DefinitionBase? definitionY = y as DefinitionBase;
 
                 int result;
 
@@ -3137,17 +3087,16 @@ namespace Avalonia.Controls
 
             internal MinRatioIndexComparer(IReadOnlyList<DefinitionBase> definitions)
             {
-                Contract.Requires<NullReferenceException>(definitions != null);
-                this.definitions = definitions;
+                this.definitions = definitions ?? throw new ArgumentNullException(nameof(definitions));
             }
 
-            public int Compare(object x, object y)
+            public int Compare(object? x, object? y)
             {
                 int? indexX = x as int?;
                 int? indexY = y as int?;
 
-                DefinitionBase definitionX = null;
-                DefinitionBase definitionY = null;
+                DefinitionBase? definitionX = null;
+                DefinitionBase? definitionY = null;
 
                 if (indexX != null)
                 {
@@ -3178,17 +3127,16 @@ namespace Avalonia.Controls
 
             internal MaxRatioIndexComparer(IReadOnlyList<DefinitionBase> definitions)
             {
-                Contract.Requires<NullReferenceException>(definitions != null);
-                this.definitions = definitions;
+                this.definitions = definitions ?? throw new ArgumentNullException(nameof(definitions));
             }
 
-            public int Compare(object x, object y)
+            public int Compare(object? x, object? y)
             {
                 int? indexX = x as int?;
                 int? indexY = y as int?;
 
-                DefinitionBase definitionX = null;
-                DefinitionBase definitionY = null;
+                DefinitionBase? definitionX = null;
+                DefinitionBase? definitionY = null;
 
                 if (indexX != null)
                 {
@@ -3219,17 +3167,16 @@ namespace Avalonia.Controls
 
             internal StarWeightIndexComparer(IReadOnlyList<DefinitionBase> definitions)
             {
-                Contract.Requires<NullReferenceException>(definitions != null);
-                this.definitions = definitions;
+                this.definitions = definitions ?? throw new ArgumentNullException(nameof(definitions));
             }
 
-            public int Compare(object x, object y)
+            public int Compare(object? x, object? y)
             {
                 int? indexX = x as int?;
                 int? indexY = y as int?;
 
-                DefinitionBase definitionX = null;
-                DefinitionBase definitionY = null;
+                DefinitionBase? definitionX = null;
+                DefinitionBase? definitionY = null;
 
                 if (indexX != null)
                 {
@@ -3279,7 +3226,7 @@ namespace Avalonia.Controls
             /// <summary>
             /// UpdateRenderBounds.
             /// </summary>
-            public override void Render(DrawingContext drawingContext)
+            public sealed override void Render(DrawingContext drawingContext)
             {
                 var grid = this.GetVisualParent<Grid>();
 
@@ -3292,6 +3239,14 @@ namespace Avalonia.Controls
                         drawingContext,
                         grid.ColumnDefinitions[i].FinalOffset, 0.0,
                         grid.ColumnDefinitions[i].FinalOffset, _lastArrangeSize.Height);
+
+                    if (grid.ColumnSpacing != 0)
+                    {
+                        DrawGridLine(
+                            drawingContext,
+                            grid.ColumnDefinitions[i].FinalOffset - grid.ColumnSpacing, 0.0,
+                            grid.ColumnDefinitions[i].FinalOffset - grid.ColumnSpacing, _lastArrangeSize.Height);
+                    }
                 }
 
                 for (int i = 1; i < grid.RowDefinitions.Count; ++i)
@@ -3300,6 +3255,14 @@ namespace Avalonia.Controls
                         drawingContext,
                         0.0, grid.RowDefinitions[i].FinalOffset,
                         _lastArrangeSize.Width, grid.RowDefinitions[i].FinalOffset);
+
+                    if (grid.RowSpacing != 0)
+                    {
+                        DrawGridLine(
+                            drawingContext,
+                            0.0, grid.RowDefinitions[i].FinalOffset - grid.RowSpacing,
+                            _lastArrangeSize.Width, grid.RowDefinitions[i].FinalOffset - grid.RowSpacing);
+                    }
                 }
             }
 
@@ -3322,7 +3285,7 @@ namespace Avalonia.Controls
             internal void UpdateRenderBounds(Size arrangeSize)
             {
                 _lastArrangeSize = arrangeSize;
-                this.InvalidateVisual();
+                InvalidateVisual();
             }
 
             private static Size _lastArrangeSize;

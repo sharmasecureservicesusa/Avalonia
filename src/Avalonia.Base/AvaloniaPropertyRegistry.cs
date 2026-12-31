@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
 namespace Avalonia
@@ -37,15 +39,87 @@ namespace Avalonia
         /// </summary>
         internal IReadOnlyCollection<AvaloniaProperty> Properties => _properties.Values;
 
+        private object _unregisteringLocker = new object();
+        /// <summary>
+        /// Unregisters property owners and metadata for the specified types.
+        /// </summary>
+        /// <param name="types">The types being unloaded.</param>
+        /// <returns>Whether the registrations were successfully removed.</returns>
+        /// <remarks>
+        /// Properties owned by these types are removed from all registrations, including attached
+        /// properties registered on surviving types. Shared properties owned by other types remain registered.
+        /// Callers must first release controls, styles and subscriptions that reference the unloaded types.
+        /// </remarks>
+        /// <exception cref="ArgumentNullException"><paramref name="types"/> is null.</exception>
+        public bool UnregisterByModule(IEnumerable<Type> types)
+        {
+            _ = types ?? throw new ArgumentNullException(nameof(types));
+
+            lock (_unregisteringLocker)
+            {
+                try
+                {
+                    var owners = new HashSet<Type>(types);
+                    if (owners.Count == 0)
+                        return true;
+
+                    // Direct properties can have owner-specific instances sharing the same ID.
+                    var properties = new HashSet<AvaloniaProperty>(_properties.Values, ReferenceEqualityComparer.Instance);
+                    foreach (var registrations in new[] { _registered, _attached, _direct })
+                        foreach (var registered in registrations.Values)
+                            properties.UnionWith(registered.Values);
+                    foreach (var property in properties)
+                        foreach (var type in owners)
+                            property.Unregister(type);
+
+                    var propertyIds = new HashSet<int>();
+                    foreach (var property in _properties.Values)
+                    {
+                        if (owners.Contains(property.OwnerType))
+                            propertyIds.Add(property.Id);
+                    }
+
+                    Unregister(_registered, owners, propertyIds);
+                    Unregister(_attached, owners, propertyIds);
+                    Unregister(_direct, owners, propertyIds);
+                    foreach (var id in propertyIds)
+                        _properties.Remove(id);
+
+                    _registeredCache.Clear();
+                    _attachedCache.Clear();
+                    _directCache.Clear();
+                    _inheritedCache.Clear();
+                }
+                catch (Exception)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static void Unregister(
+            Dictionary<Type, Dictionary<int, AvaloniaProperty>> dictionary,
+            HashSet<Type> types,
+            HashSet<int> propertyIds)
+        {
+            foreach (var type in types)
+                dictionary.Remove(type);
+            foreach (var properties in dictionary.Values)
+                foreach (var id in propertyIds)
+                    properties.Remove(id);
+        }
+
         /// <summary>
         /// Gets all non-attached <see cref="AvaloniaProperty"/>s registered on a type.
         /// </summary>
         /// <param name="type">The type.</param>
         /// <returns>A collection of <see cref="AvaloniaProperty"/> definitions.</returns>
+        [UnconditionalSuppressMessage("Trimming", "IL2059", Justification = "If type was trimmed out, no properties were referenced")]
         public IReadOnlyList<AvaloniaProperty> GetRegistered(Type type)
         {
-            Contract.Requires<ArgumentNullException>(type != null);
-
+            _ = type ?? throw new ArgumentNullException(nameof(type));
             if (_registeredCache.TryGetValue(type, out var result))
             {
                 return result;
@@ -53,21 +127,20 @@ namespace Avalonia
 
             var t = type;
             result = new List<AvaloniaProperty>();
-
-            while (t != null)
+            lock (_unregisteringLocker)
             {
-                // Ensure the type's static ctor has been run.
-                RuntimeHelpers.RunClassConstructor(t.TypeHandle);
-
-                if (_registered.TryGetValue(t, out var registered))
+                while (t != null)
                 {
-                    result.AddRange(registered.Values);
+                    // Ensure the type's static ctor has been run.
+                    RuntimeHelpers.RunClassConstructor(t.TypeHandle);
+                    if (_registered.TryGetValue(t, out var registered))
+                    {
+                        result.AddRange(registered.Values);
+                    }
+                    t = t.BaseType;
                 }
-
-                t = t.BaseType;
+                _registeredCache.Add(type, result);
             }
-
-            _registeredCache.Add(type, result);
             return result;
         }
 
@@ -78,8 +151,7 @@ namespace Avalonia
         /// <returns>A collection of <see cref="AvaloniaProperty"/> definitions.</returns>
         public IReadOnlyList<AvaloniaProperty> GetRegisteredAttached(Type type)
         {
-            Contract.Requires<ArgumentNullException>(type != null);
-
+            _ = type ?? throw new ArgumentNullException(nameof(type));
             if (_attachedCache.TryGetValue(type, out var result))
             {
                 return result;
@@ -87,18 +159,18 @@ namespace Avalonia
 
             var t = type;
             result = new List<AvaloniaProperty>();
-
-            while (t != null)
+            lock (_unregisteringLocker)
             {
-                if (_attached.TryGetValue(t, out var attached))
+                while (t != null)
                 {
-                    result.AddRange(attached.Values);
+                    if (_attached.TryGetValue(t, out var attached))
+                    {
+                        result.AddRange(attached.Values);
+                    }
+                    t = t.BaseType;
                 }
-
-                t = t.BaseType;
+                _attachedCache.Add(type, result);
             }
-
-            _attachedCache.Add(type, result);
             return result;
         }
 
@@ -109,8 +181,7 @@ namespace Avalonia
         /// <returns>A collection of <see cref="AvaloniaProperty"/> definitions.</returns>
         public IReadOnlyList<AvaloniaProperty> GetRegisteredDirect(Type type)
         {
-            Contract.Requires<ArgumentNullException>(type != null);
-
+            _ = type ?? throw new ArgumentNullException(nameof(type));
             if (_directCache.TryGetValue(type, out var result))
             {
                 return result;
@@ -118,18 +189,18 @@ namespace Avalonia
 
             var t = type;
             result = new List<AvaloniaProperty>();
-
-            while (t != null)
+            lock (_unregisteringLocker)
             {
-                if (_direct.TryGetValue(t, out var direct))
+                while (t != null)
                 {
-                    result.AddRange(direct.Values);
+                    if (_direct.TryGetValue(t, out var direct))
+                    {
+                        result.AddRange(direct.Values);
+                    }
+                    t = t.BaseType;
                 }
-
-                t = t.BaseType;
+                _directCache.Add(type, result);
             }
-
-            _directCache.Add(type, result);
             return result;
         }
 
@@ -140,8 +211,7 @@ namespace Avalonia
         /// <returns>A collection of <see cref="AvaloniaProperty"/> definitions.</returns>
         public IReadOnlyList<AvaloniaProperty> GetRegisteredInherited(Type type)
         {
-            Contract.Requires<ArgumentNullException>(type != null);
-
+            _ = type ?? throw new ArgumentNullException(nameof(type));
             if (_inheritedCache.TryGetValue(type, out var result))
             {
                 return result;
@@ -180,7 +250,11 @@ namespace Avalonia
                 }
             }
 
-            _inheritedCache.Add(type, result);
+            lock (_unregisteringLocker)
+            {
+                _inheritedCache.Add(type, result);
+            }
+            
             return result;
         }
 
@@ -189,27 +263,32 @@ namespace Avalonia
         /// </summary>
         /// <param name="o">The object.</param>
         /// <returns>A collection of <see cref="AvaloniaProperty"/> definitions.</returns>
-        public IReadOnlyList<AvaloniaProperty> GetRegistered(IAvaloniaObject o)
+        public IReadOnlyList<AvaloniaProperty> GetRegistered(AvaloniaObject o)
         {
-            Contract.Requires<ArgumentNullException>(o != null);
+            _ = o ?? throw new ArgumentNullException(nameof(o));
 
             return GetRegistered(o.GetType());
         }
 
         /// <summary>
-        /// Finds a direct property as registered on an object.
+        /// Gets a direct property as registered on an object.
         /// </summary>
         /// <param name="o">The object.</param>
         /// <param name="property">The direct property.</param>
         /// <returns>
-        /// The registered property or null if no matching property found.
+        /// The registered.
         /// </returns>
         public DirectPropertyBase<T> GetRegisteredDirect<T>(
-            IAvaloniaObject o,
+            AvaloniaObject o,
             DirectPropertyBase<T> property)
         {
-            return FindRegisteredDirect(o, property) ??
-                throw new ArgumentException($"Property '{property.Name} not registered on '{o.GetType()}");
+            return (DirectPropertyBase<T>)GetRegisteredDirectUntyped(o, property);
+        }
+
+        internal AvaloniaProperty GetRegisteredDirectUntyped(AvaloniaObject o, AvaloniaProperty property)
+        {
+            return FindRegisteredDirectUntyped(o, property) ??
+                   throw new ArgumentException($"Property '{property.Name} not registered on '{o.GetType()}");
         }
 
         /// <summary>
@@ -223,12 +302,12 @@ namespace Avalonia
         /// <exception cref="InvalidOperationException">
         /// The property name contains a '.'.
         /// </exception>
-        public AvaloniaProperty FindRegistered(Type type, string name)
+        public AvaloniaProperty? FindRegistered(Type type, string name)
         {
-            Contract.Requires<ArgumentNullException>(type != null);
-            Contract.Requires<ArgumentNullException>(name != null);
+            _ = type ?? throw new ArgumentNullException(nameof(type));
+            _ = name ?? throw new ArgumentNullException(nameof(name));
 
-            if (name.Contains("."))
+            if (name.Contains('.'))
             {
                 throw new InvalidOperationException("Attached properties not supported.");
             }
@@ -260,10 +339,10 @@ namespace Avalonia
         /// <exception cref="InvalidOperationException">
         /// The property name contains a '.'.
         /// </exception>
-        public AvaloniaProperty FindRegistered(IAvaloniaObject o, string name)
+        public AvaloniaProperty? FindRegistered(AvaloniaObject o, string name)
         {
-            Contract.Requires<ArgumentNullException>(o != null);
-            Contract.Requires<ArgumentNullException>(name != null);
+            _ = o ?? throw new ArgumentNullException(nameof(o));
+            _ = name ?? throw new ArgumentNullException(nameof(name));
 
             return FindRegistered(o.GetType(), name);
         }
@@ -276,11 +355,18 @@ namespace Avalonia
         /// <returns>
         /// The registered property or null if no matching property found.
         /// </returns>
-        public DirectPropertyBase<T> FindRegisteredDirect<T>(
-            IAvaloniaObject o,
+        public DirectPropertyBase<T>? FindRegisteredDirect<T>(
+            AvaloniaObject o,
             DirectPropertyBase<T> property)
         {
-            if (property.Owner == o.GetType())
+            return (DirectPropertyBase<T>?)FindRegisteredDirectUntyped(o, property);
+        }
+
+        private AvaloniaProperty? FindRegisteredDirectUntyped(AvaloniaObject o, AvaloniaProperty property)
+        {
+            Debug.Assert(property.IsDirect);
+
+            if (property.OwnerType == o.GetType())
             {
                 return property;
             }
@@ -294,7 +380,7 @@ namespace Avalonia
 
                 if (p == property)
                 {
-                    return (DirectPropertyBase<T>)p;
+                    return p;
                 }
             }
 
@@ -306,9 +392,9 @@ namespace Avalonia
         /// </summary>
         /// <param name="id">The property Id.</param>
         /// <returns>The registered property or null if no matching property found.</returns>
-        internal AvaloniaProperty FindRegistered(int id)
+        internal AvaloniaProperty? FindRegistered(int id)
         {
-            return id < _properties.Count ? _properties[id] : null;
+            return _properties.GetValueOrDefault(id);
         }
 
         /// <summary>
@@ -319,8 +405,8 @@ namespace Avalonia
         /// <returns>True if the property is registered, otherwise false.</returns>
         public bool IsRegistered(Type type, AvaloniaProperty property)
         {
-            Contract.Requires<ArgumentNullException>(type != null);
-            Contract.Requires<ArgumentNullException>(property != null);
+            _ = type ?? throw new ArgumentNullException(nameof(type));
+            _ = property ?? throw new ArgumentNullException(nameof(property));
 
             static bool ContainsProperty(IReadOnlyList<AvaloniaProperty> properties, AvaloniaProperty property)
             {
@@ -349,8 +435,8 @@ namespace Avalonia
         /// <returns>True if the property is registered, otherwise false.</returns>
         public bool IsRegistered(object o, AvaloniaProperty property)
         {
-            Contract.Requires<ArgumentNullException>(o != null);
-            Contract.Requires<ArgumentNullException>(property != null);
+            _ = o ?? throw new ArgumentNullException(nameof(o));
+            _ = property ?? throw new ArgumentNullException(nameof(property));
 
             return IsRegistered(o.GetType(), property);
         }
@@ -362,48 +448,51 @@ namespace Avalonia
         /// <param name="property">The property.</param>
         /// <remarks>
         /// You won't usually want to call this method directly, instead use the
-        /// <see cref="AvaloniaProperty.Register{TOwner, TValue}(string, TValue, bool, Data.BindingMode, Func{TValue, bool}, Func{IAvaloniaObject, TValue, TValue}, Action{IAvaloniaObject, bool})"/>
+        /// <see cref="AvaloniaProperty.Register{TOwner, TValue}(string, TValue, bool, Data.BindingMode, Func{TValue, bool}, Func{AvaloniaObject, TValue, TValue}, bool)"/>
         /// method.
         /// </remarks>
         public void Register(Type type, AvaloniaProperty property)
         {
-            Contract.Requires<ArgumentNullException>(type != null);
-            Contract.Requires<ArgumentNullException>(property != null);
-
-            if (!_registered.TryGetValue(type, out var inner))
+            _ = type ?? throw new ArgumentNullException(nameof(type));
+            _ = property ?? throw new ArgumentNullException(nameof(property));
+            lock (_unregisteringLocker)
             {
-                inner = new Dictionary<int, AvaloniaProperty>();
-                inner.Add(property.Id, property);
-                _registered.Add(type, inner);
-            }
-            else if (!inner.ContainsKey(property.Id))
-            {
-                inner.Add(property.Id, property);
-            }
-
-            if (property.IsDirect)
-            {
-                if (!_direct.TryGetValue(type, out inner))
+                if (!_registered.TryGetValue(type, out var inner))
                 {
                     inner = new Dictionary<int, AvaloniaProperty>();
                     inner.Add(property.Id, property);
-                    _direct.Add(type, inner);
+                    _registered.Add(type, inner);
                 }
                 else if (!inner.ContainsKey(property.Id))
                 {
                     inner.Add(property.Id, property);
                 }
 
-                _directCache.Clear();
-            }
+                if (property.IsDirect)
+                {
+                    if (!_direct.TryGetValue(type, out inner))
+                    {
+                        inner = new Dictionary<int, AvaloniaProperty>();
+                        inner.Add(property.Id, property);
+                        _direct.Add(type, inner);
+                    }
+                    else if (!inner.ContainsKey(property.Id))
+                    {
+                        inner.Add(property.Id, property);
+                    }
 
-            if (!_properties.ContainsKey(property.Id))
-            {
-                _properties.Add(property.Id, property);
+                    _directCache.Clear();
+                }
+
+                if (!_properties.ContainsKey(property.Id))
+                {
+                    _properties.Add(property.Id, property);
+                }
+            
+                _registeredCache.Clear();
+                _inheritedCache.Clear();
             }
             
-            _registeredCache.Clear();
-            _inheritedCache.Clear();
         }
 
         /// <summary>
@@ -413,33 +502,36 @@ namespace Avalonia
         /// <param name="property">The property.</param>
         /// <remarks>
         /// You won't usually want to call this method directly, instead use the
-        /// <see cref="AvaloniaProperty.RegisterAttached{THost, TValue}(string, Type, TValue, bool, Data.BindingMode, Func{TValue, bool}, Func{IAvaloniaObject, TValue, TValue})"/>
+        /// <see cref="AvaloniaProperty.RegisterAttached{THost, TValue}(string, Type, TValue, bool, Data.BindingMode, Func{TValue, bool}, Func{AvaloniaObject, TValue, TValue})"/>
         /// method.
         /// </remarks>
         public void RegisterAttached(Type type, AvaloniaProperty property)
         {
-            Contract.Requires<ArgumentNullException>(type != null);
-            Contract.Requires<ArgumentNullException>(property != null);
-
+            _ = type ?? throw new ArgumentNullException(nameof(type));
+            _ = property ?? throw new ArgumentNullException(nameof(property));
+            
             if (!property.IsAttached)
             {
                 throw new InvalidOperationException(
                     "Cannot register a non-attached property as attached.");
             }
-
-            if (!_attached.TryGetValue(type, out var inner))
+            lock (_unregisteringLocker)
             {
-                inner = new Dictionary<int, AvaloniaProperty>();
-                inner.Add(property.Id, property);
-                _attached.Add(type, inner);
-            }
-            else
-            {
-                inner.Add(property.Id, property);
-            }
+                if (!_attached.TryGetValue(type, out var inner))
+                {
+                    inner = new Dictionary<int, AvaloniaProperty>();
+                    inner.Add(property.Id, property);
+                    _attached.Add(type, inner);
+                }
+                else
+                {
+                    inner.Add(property.Id, property);
+                }
             
-            _attachedCache.Clear();
-            _inheritedCache.Clear();
+                _attachedCache.Clear();
+                _inheritedCache.Clear();
+            }
+           
         }
     }
 }

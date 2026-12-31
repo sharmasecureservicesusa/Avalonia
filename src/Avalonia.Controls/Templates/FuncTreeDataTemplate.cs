@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using Avalonia.Data;
+using Avalonia.Reactive;
 
 namespace Avalonia.Controls.Templates
 {
@@ -9,7 +10,7 @@ namespace Avalonia.Controls.Templates
     /// </summary>
     public class FuncTreeDataTemplate : FuncDataTemplate, ITreeDataTemplate
     {
-        private readonly Func<object, IEnumerable> _itemsSelector;
+        private readonly Func<object?, IEnumerable> _itemsSelector;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="FuncTreeDataTemplate"/> class.
@@ -24,8 +25,8 @@ namespace Avalonia.Controls.Templates
         /// </param>
         public FuncTreeDataTemplate(
             Type type,
-            Func<object, INameScope, IControl> build,
-            Func<object, IEnumerable> itemsSelector)
+            Func<object?, INameScope, Control> build,
+            Func<object?, IEnumerable> itemsSelector)
             : this(o => IsInstance(o, type), build, itemsSelector)
         {
         }
@@ -43,22 +44,18 @@ namespace Avalonia.Controls.Templates
         /// A function which when passed a matching object returns the child items.
         /// </param>
         public FuncTreeDataTemplate(
-            Func<object, bool> match,
-            Func<object, INameScope, IControl> build,
-            Func<object, IEnumerable> itemsSelector)
+            Func<object?, bool> match,
+            Func<object?, INameScope, Control?> build,
+            Func<object?, IEnumerable> itemsSelector)
             : base(match, build)
         {
             _itemsSelector = itemsSelector;
         }
 
-        /// <summary>
-        /// Selects the child items of an item.
-        /// </summary>
-        /// <param name="item">The item.</param>
-        /// <returns>The child items, or null if no child items.</returns>
-        public InstancedBinding ItemsSelector(object item)
+        public IDisposable BindChildren(AvaloniaObject target, AvaloniaProperty targetProperty, object item)
         {
-            return InstancedBinding.OneTime(this?._itemsSelector(item));
+            target.SetCurrentValue(targetProperty, _itemsSelector(item));
+            return Disposable.Empty;
         }
 
         /// <summary>
@@ -69,7 +66,7 @@ namespace Avalonia.Controls.Templates
         /// <returns>
         /// True if <paramref name="o"/> is of type <paramref name="t"/>, otherwise false.
         /// </returns>
-        private static bool IsInstance(object o, Type t)
+        private static bool IsInstance(object? o, Type t)
         {
             return t.IsInstanceOfType(o);
         }

@@ -1,18 +1,17 @@
 using Avalonia.Controls;
-using Avalonia.Markup.Xaml;
+using ControlCatalog.ViewModels;
 
 namespace ControlCatalog.Pages
 {
-    public class ExpanderPage : UserControl
+    public partial class ExpanderPage : ContentPage
     {
         public ExpanderPage()
         {
-            this.InitializeComponent();
-        }
+            InitializeComponent();
+            DataContext = new ExpanderPageViewModel();
 
-        private void InitializeComponent()
-        {
-            AvaloniaXamlLoader.Load(this);
+            CollapsingDisabledExpander.Collapsing += (s, e) => { e.Cancel = true; };
+            ExpandingDisabledExpander.Expanding += (s, e) => { e.Cancel = true; };
         }
     }
 }

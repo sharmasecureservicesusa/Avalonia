@@ -1,8 +1,11 @@
 ﻿using System;
+using System.Collections;
 using System.Collections.Specialized;
+using System.Linq;
 using Avalonia.Collections;
 using Avalonia.Controls.Selection;
 using Avalonia.Controls.Utils;
+using Avalonia.UnitTests;
 using Xunit;
 using CollectionChangedEventManager = Avalonia.Controls.Utils.CollectionChangedEventManager;
 
@@ -12,7 +15,7 @@ namespace Avalonia.Controls.UnitTests.Selection
 {
     public class SelectionModelTests_Single
     {
-        public class Source
+        public class Source : ScopedTestBase
         {
             [Fact]
             public void Can_Select_Index_Before_Source_Assigned()
@@ -299,9 +302,30 @@ namespace Avalonia.Controls.UnitTests.Selection
 
                 target.Source = new[] { 1, 2, 3 };
             }
+
+            [Fact]
+            public void Can_Change_Source_In_SelectedItem_Change_Handler()
+            {
+                // Issue #11617
+                var target = CreateTarget();
+                var raised = 0;
+
+                target.PropertyChanged += (s, e) =>
+                {
+                    if (e.PropertyName == nameof(target.SelectedItem) && raised == 0)
+                    {
+                        ++raised;
+                        target.Source = new[] { "foo", "baz", "bar" };
+                    }
+                };
+
+                target.SelectedIndex = 1;
+
+                Assert.Equal(-1, target.SelectedIndex);
+            }
         }
 
-        public class SelectedIndex
+        public class SelectedIndex : ScopedTestBase
         {
             [Fact]
             public void SelectedIndex_Larger_Than_Source_Clears_Selection()
@@ -431,7 +455,7 @@ namespace Avalonia.Controls.UnitTests.Selection
             }
         }
 
-        public class SelectedItem
+        public class SelectedItem : ScopedTestBase
         {
             [Fact]
             public void Setting_SelectedItem_To_Valid_Item_Updates_Selection()
@@ -473,7 +497,7 @@ namespace Avalonia.Controls.UnitTests.Selection
             }
         }
 
-        public class SelectedIndexes
+        public class SelectedIndexes : ScopedTestBase
         {
             [Fact]
             public void PropertyChanged_Is_Raised_When_SelectedIndex_Changes()
@@ -493,9 +517,29 @@ namespace Avalonia.Controls.UnitTests.Selection
 
                 Assert.Equal(1, raised);
             }
+
+            [Fact]
+            public void CollectionChanged_Is_Raised_When_SelectedIndex_Changes()
+            {
+                var target = CreateTarget();
+                var raised = 0;
+                var incc = Assert.IsAssignableFrom<INotifyCollectionChanged>(target.SelectedIndexes);
+
+                incc.CollectionChanged += (s, e) =>
+                {
+                    // For the moment, for simplicity, we raise a Reset event when the SelectedIndexes
+                    // collection changes - whatever the change. This can be improved later if necessary.
+                    Assert.Equal(NotifyCollectionChangedAction.Reset, e.Action);
+                    ++raised;
+                };
+
+                target.SelectedIndex = 1;
+
+                Assert.Equal(1, raised);
+            }
         }
 
-        public class SelectedItems
+        public class SelectedItems : ScopedTestBase
         {
             [Fact]
             public void PropertyChanged_Is_Raised_When_SelectedIndex_Changes()
@@ -515,9 +559,29 @@ namespace Avalonia.Controls.UnitTests.Selection
 
                 Assert.Equal(1, raised);
             }
+
+            [Fact]
+            public void CollectionChanged_Is_Raised_When_SelectedIndex_Changes()
+            {
+                var target = CreateTarget();
+                var raised = 0;
+                var incc = Assert.IsAssignableFrom<INotifyCollectionChanged>(target.SelectedIndexes);
+
+                incc.CollectionChanged += (s, e) =>
+                {
+                    // For the moment, for simplicity, we raise a Reset event when the SelectedItems
+                    // collection changes - whatever the change. This can be improved later if necessary.
+                    Assert.Equal(NotifyCollectionChangedAction.Reset, e.Action);
+                    ++raised;
+                };
+
+                target.SelectedIndex = 1;
+
+                Assert.Equal(1, raised);
+            }
         }
 
-        public class Select
+        public class Select : ScopedTestBase
         {
             [Fact]
             public void Select_Sets_SelectedIndex()
@@ -601,7 +665,7 @@ namespace Avalonia.Controls.UnitTests.Selection
             }
         }
 
-        public class SelectRange
+        public class SelectRange : ScopedTestBase
         {
             [Fact]
             public void SelectRange_Throws()
@@ -612,7 +676,7 @@ namespace Avalonia.Controls.UnitTests.Selection
             }
         }
 
-        public class Deselect
+        public class Deselect : ScopedTestBase
         {
             [Fact]
             public void Deselect_Clears_Current_Selection()
@@ -658,7 +722,7 @@ namespace Avalonia.Controls.UnitTests.Selection
             }
         }
 
-        public class DeselectRange
+        public class DeselectRange : ScopedTestBase
         {
             [Fact]
             public void DeselectRange_Clears_Current_Selection_For_Intersecting_Range()
@@ -704,7 +768,7 @@ namespace Avalonia.Controls.UnitTests.Selection
             }
         }
 
-        public class Clear
+        public class Clear : ScopedTestBase
         {
             [Fact]
             public void Clear_Raises_SelectionChanged()
@@ -729,7 +793,7 @@ namespace Avalonia.Controls.UnitTests.Selection
             }
         }
 
-        public class AnchorIndex
+        public class AnchorIndex : ScopedTestBase
         {
             [Fact]
             public void Setting_SelectedIndex_Sets_AnchorIndex()
@@ -835,7 +899,7 @@ namespace Avalonia.Controls.UnitTests.Selection
             }
         }
 
-        public class SingleSelect
+        public class SingleSelect : ScopedTestBase
         {
             [Fact]
             public void Converting_To_Multiple_Selection_Preserves_Selection()
@@ -876,7 +940,7 @@ namespace Avalonia.Controls.UnitTests.Selection
             }
         }
 
-        public class CollectionChanges
+        public class CollectionChanges : ScopedTestBase
         {
             [Fact]
             public void Adding_Item_Before_Selected_Item_Updates_Indexes()
@@ -1080,6 +1144,52 @@ namespace Avalonia.Controls.UnitTests.Selection
             }
 
             [Fact]
+            public void Moving_Selected_Item_Updates_State()
+            {
+                var target = CreateTarget();
+                var data = (AvaloniaList<string>)target.Source!;
+                var selectionChangedRaised = 0;
+                var selectedIndexRaised = 0;
+                var selectedItemRaised = 0;
+
+                target.Source = data;
+                target.Select(1);
+
+                target.PropertyChanged += (s, e) =>
+                {
+                    if (e.PropertyName == nameof(target.SelectedIndex))
+                    {
+                        ++selectedIndexRaised;
+                    }
+
+                    if (e.PropertyName == nameof(target.SelectedItem))
+                    {
+                        ++selectedItemRaised;
+                    }
+                };
+
+                target.SelectionChanged += (s, e) =>
+                {
+                    Assert.Empty(e.DeselectedIndexes);
+                    Assert.Equal(new[] { "bar" }, e.DeselectedItems);
+                    Assert.Empty(e.SelectedIndexes);
+                    Assert.Empty(e.SelectedItems);
+                    ++selectionChangedRaised;
+                };
+
+                data.Move(1, 0);
+
+                Assert.Equal(-1, target.SelectedIndex);
+                Assert.Empty(target.SelectedIndexes);
+                Assert.Null(target.SelectedItem);
+                Assert.Empty(target.SelectedItems);
+                Assert.Equal(-1, target.AnchorIndex);
+                Assert.Equal(1, selectionChangedRaised);
+                Assert.Equal(1, selectedIndexRaised);
+                Assert.Equal(1, selectedItemRaised);
+            }
+
+            [Fact]
             public void Resetting_Source_Updates_State()
             {
                 var target = CreateTarget();
@@ -1144,9 +1254,27 @@ namespace Avalonia.Controls.UnitTests.Selection
                 Assert.Equal(new[] { "foo" }, target.SelectedItems);
                 Assert.Equal(0, target.AnchorIndex);
             }
+
+            [Fact]
+            public void SelectedItems_Indexer_Is_Correct()
+            {
+                // Issue #7974
+                var target = CreateTarget();
+                var raised = 0;
+
+                target.SelectionChanged += (s, e) =>
+                {
+                    Assert.Equal("bar", e.SelectedItems.First());
+                    Assert.Equal("bar", e.SelectedItems[0]);
+                    ++raised;
+                };
+
+                target.Select(1);
+                Assert.Equal(1, raised);
+            }
         }
 
-        public class BatchUpdate
+        public class BatchUpdate : ScopedTestBase
         {
             [Fact]
             public void Changes_Do_Not_Take_Effect_Until_EndUpdate_Called()
@@ -1182,7 +1310,7 @@ namespace Avalonia.Controls.UnitTests.Selection
             }
         }
 
-        public class LostSelection
+        public class LostSelection : ScopedTestBase
         {
             [Fact]
             public void LostSelection_Called_On_Clear()
@@ -1260,9 +1388,41 @@ namespace Avalonia.Controls.UnitTests.Selection
 
                 Assert.Equal(0, raised);
             }
+
+            [Fact]
+            public void LostSelection_Is_Called_When_Source_Changed_While_CollectionChange_In_Progress()
+            {
+                // Issue #12733.
+                var data1 = new AvaloniaList<string> { "foo1", "bar1", "baz1" };
+                var data2 = new AvaloniaList<string> { "foo1", "bar1", "baz1" };
+                var target = new DerivedSelectionModel { Source = data1 };
+                var raised = 0;
+
+                target.LostSelection += (s, e) =>
+                {
+                    if (target.Source == data2)
+                    {
+                        ++raised;
+                    }
+                };
+
+                target.UpdateSource(data2);
+
+                Assert.Equal(1, raised);
+            }
+
+            private class DerivedSelectionModel : SelectionModel<string?>
+            {
+                public void UpdateSource(IEnumerable? source)
+                {
+                    OnSourceCollectionChangeStarted();
+                    Source = source;
+                    OnSourceCollectionChangeFinished();
+                }
+            }
         }
 
-        public class UntypedInterface
+        public class UntypedInterface : ScopedTestBase
         {
             [Fact]
             public void Raises_Untyped_SelectionChanged_Event()

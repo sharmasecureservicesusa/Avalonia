@@ -1,179 +1,289 @@
 using System;
-using System.Collections.Specialized;
+using System.Collections.Generic;
+using System.Diagnostics;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
-using static Avalonia.Utilities.MathUtilities;
+using Avalonia.Layout;
+using Avalonia.VisualTree;
 
 namespace Avalonia.Controls.Presenters
 {
     /// <summary>
-    /// Displays items inside an <see cref="ItemsControl"/>.
+    /// Presents items inside an <see cref="Avalonia.Controls.ItemsControl"/>.
     /// </summary>
-    public class ItemsPresenter : ItemsPresenterBase, ILogicalScrollable
+    public class ItemsPresenter : Control, ILogicalScrollable
     {
         /// <summary>
-        /// Defines the <see cref="VirtualizationMode"/> property.
+        /// Defines the <see cref="ItemsPanel"/> property.
         /// </summary>
-        public static readonly StyledProperty<ItemVirtualizationMode> VirtualizationModeProperty =
-            AvaloniaProperty.Register<ItemsPresenter, ItemVirtualizationMode>(
-                nameof(VirtualizationMode),
-                defaultValue: ItemVirtualizationMode.None);
+        public static readonly StyledProperty<ITemplate<Panel?>> ItemsPanelProperty =
+            ItemsControl.ItemsPanelProperty.AddOwner<ItemsPresenter>();
 
-        private bool _canHorizontallyScroll;
-        private bool _canVerticallyScroll;
-        private EventHandler _scrollInvalidated;
+        private PanelContainerGenerator? _generator;
+        private ILogicalScrollable? _logicalScrollable;
+        private EventHandler? _scrollInvalidated;
+        private ScrollIntoViewRequest? _scrollIntoViewRequest;
+        private int _pendingScrollIntoViewIndex = -1;
 
-        /// <summary>
-        /// Initializes static members of the <see cref="ItemsPresenter"/> class.
-        /// </summary>
-        static ItemsPresenter()
-        {
-            KeyboardNavigation.TabNavigationProperty.OverrideDefaultValue(
-                typeof(ItemsPresenter),
-                KeyboardNavigationMode.Once);
-
-            VirtualizationModeProperty.Changed
-                .AddClassHandler<ItemsPresenter>((x, e) => x.VirtualizationModeChanged(e));
-        }
-
-        /// <summary>
-        /// Gets or sets the virtualization mode for the items.
-        /// </summary>
-        public ItemVirtualizationMode VirtualizationMode
-        {
-            get { return GetValue(VirtualizationModeProperty); }
-            set { SetValue(VirtualizationModeProperty, value); }
-        }
-
-        /// <summary>
-        /// Gets or sets a value indicating whether the content can be scrolled horizontally.
-        /// </summary>
-        bool ILogicalScrollable.CanHorizontallyScroll
-        {
-            get { return _canHorizontallyScroll; }
-            set
-            {
-                _canHorizontallyScroll = value;
-                InvalidateMeasure();
-            }
-        }
-
-        /// <summary>
-        /// Gets or sets a value indicating whether the content can be scrolled horizontally.
-        /// </summary>
-        bool ILogicalScrollable.CanVerticallyScroll
-        {
-            get { return _canVerticallyScroll; }
-            set
-            {
-                _canVerticallyScroll = value;
-                InvalidateMeasure();
-            }
-        }
-        /// <inheritdoc/>
-        bool ILogicalScrollable.IsLogicalScrollEnabled
-        {
-            get { return Virtualizer?.IsLogicalScrollEnabled ?? false; }
-        }
-
-        /// <inheritdoc/>
-        Size IScrollable.Extent => Virtualizer?.Extent ?? Size.Empty;
-
-        /// <inheritdoc/>
-        Vector IScrollable.Offset
-        {
-            get { return Virtualizer?.Offset ?? new Vector(); }
-            set
-            {
-                if (Virtualizer != null)
-                {
-                    Virtualizer.Offset = CoerceOffset(value);
-                }
-            }
-        }
-
-        /// <inheritdoc/>
-        Size IScrollable.Viewport => Virtualizer?.Viewport ?? Bounds.Size;
-
-        /// <inheritdoc/>
-        event EventHandler ILogicalScrollable.ScrollInvalidated
+        event EventHandler? ILogicalScrollable.ScrollInvalidated
         {
             add => _scrollInvalidated += value;
             remove => _scrollInvalidated -= value;
         }
 
-        /// <inheritdoc/>
-        Size ILogicalScrollable.ScrollSize => new Size(ScrollViewer.DefaultSmallChange, 1);
-
-        /// <inheritdoc/>
-        Size ILogicalScrollable.PageScrollSize => Virtualizer?.Viewport ?? new Size(16, 16);
-
-        internal ItemVirtualizer Virtualizer { get; private set; }
-
-        /// <inheritdoc/>
-        bool ILogicalScrollable.BringIntoView(IControl target, Rect targetRect)
+        /// <summary>
+        /// Gets or sets a template which creates the <see cref="Panel"/> used to display the items.
+        /// </summary>
+        public ITemplate<Panel?> ItemsPanel
         {
+            get => GetValue(ItemsPanelProperty);
+            set => SetValue(ItemsPanelProperty, value);
+        }
+
+        /// <summary>
+        /// Gets the panel used to display the items.
+        /// </summary>
+        public Panel? Panel { get; private set; }
+
+        /// <summary>
+        /// Gets the owner <see cref="ItemsControl"/>.
+        /// </summary>
+        internal ItemsControl? ItemsControl { get; private set; }
+
+        private bool CanHorizontallyScroll
+            => _logicalScrollable?.CanHorizontallyScroll ?? false;
+        
+        bool ILogicalScrollable.CanHorizontallyScroll
+        {
+            get => CanHorizontallyScroll;
+            set => _logicalScrollable?.CanHorizontallyScroll = value;
+        }
+
+        bool IScrollable.CanHorizontallyScroll
+            => CanHorizontallyScroll;
+
+        private bool CanVerticallyScroll
+            => _logicalScrollable?.CanVerticallyScroll ?? false;
+
+        bool ILogicalScrollable.CanVerticallyScroll
+        {
+            get => CanVerticallyScroll;
+            set => _logicalScrollable?.CanVerticallyScroll = value;
+        }
+
+        bool IScrollable.CanVerticallyScroll
+            => CanVerticallyScroll;
+
+        Vector IScrollable.Offset 
+        {
+            get => _logicalScrollable?.Offset ?? default;
+            set => _logicalScrollable?.Offset = value;
+        }
+
+        bool ILogicalScrollable.IsLogicalScrollEnabled => _logicalScrollable?.IsLogicalScrollEnabled ?? false;
+        Size ILogicalScrollable.ScrollSize => _logicalScrollable?.ScrollSize ?? default;
+        Size ILogicalScrollable.PageScrollSize => _logicalScrollable?.PageScrollSize ?? default;
+        Size IScrollable.Extent => _logicalScrollable?.Extent ?? default;
+        Size IScrollable.Viewport => _logicalScrollable?.Viewport ?? default;
+
+
+        public override sealed void ApplyTemplate()
+        {
+            if (Panel is null && ItemsControl is not null)
+            {
+                if (_logicalScrollable is not null)
+                {
+                    _logicalScrollable.ScrollInvalidated -= OnLogicalScrollInvalidated;
+                }
+
+                Panel = ItemsPanel.Build();
+
+                if (Panel is null)
+                {
+                    return;
+                }
+
+                Panel.TemplatedParent = TemplatedParent;
+                Panel.IsItemsHost = true;
+                LogicalChildren.Add(Panel);
+                VisualChildren.Add(Panel);
+
+                if (Panel is VirtualizingPanel v)
+                    v.Attach(ItemsControl);
+                else
+                    CreateSimplePanelGenerator();
+
+                _logicalScrollable = Panel as ILogicalScrollable;
+
+                if (_logicalScrollable is not null)
+                {
+                    _logicalScrollable.ScrollInvalidated += OnLogicalScrollInvalidated;
+                }
+            }
+        }
+
+        bool ILogicalScrollable.BringIntoView(Control target, Rect targetRect) =>
+            _logicalScrollable?.BringIntoView(target, targetRect) ?? false;
+        Control? ILogicalScrollable.GetControlInDirection(NavigationDirection direction, Control? from) =>
+            _logicalScrollable?.GetControlInDirection(direction, from);
+        void ILogicalScrollable.RaiseScrollInvalidated(EventArgs e) => _scrollInvalidated?.Invoke(this, e);
+
+        internal void ScrollIntoView(int index)
+        {
+            if (index < 0)
+                return;
+
+            // Not attached to a layout root yet: the request will be enqueued in OnAttachedToVisualTree.
+            if (this.GetLayoutRoot()?.LayoutManager is not IBringIntoViewLayoutManager layoutManager)
+            {
+                _pendingScrollIntoViewIndex = index;
+                return;
+            }
+
+            // Try to execute synchronously when no layout pass is running and the collection isn't being changed.
+            if (!layoutManager.IsInLayoutPass &&
+                ItemsControl?.ItemsView.IsCollectionChanging != true &&
+                TryScrollIntoViewNow(index))
+            {
+                _pendingScrollIntoViewIndex = -1;
+                return;
+            }
+
+            // Defer to the end of the layout pass.
+            _pendingScrollIntoViewIndex = index;
+            layoutManager.EnqueueBringIntoView(_scrollIntoViewRequest ??= new(this));
+        }
+
+        internal void CancelScrollIntoView(int index)
+        {
+            if (_pendingScrollIntoViewIndex == index)
+                _pendingScrollIntoViewIndex = -1;
+        }
+
+        private bool TryScrollIntoViewNow(int index)
+        {
+            if (!IsEffectivelyVisible || Panel is not { } panel)
+                return false;
+
+            if (panel is VirtualizingPanel virtualizingPanel)
+                return virtualizingPanel.ScrollIntoView(index) is not null;
+
+            if (index < panel.Children.Count)
+            {
+                panel.Children[index].BringIntoView();
+                return true;
+            }
+
             return false;
         }
 
-        /// <inheritdoc/>
-        IControl ILogicalScrollable.GetControlInDirection(NavigationDirection direction, IControl from)
+        private bool TryExecutePendingScrollIntoView()
         {
-            return Virtualizer?.GetControlInDirection(direction, from);
+            var index = _pendingScrollIntoViewIndex;
+            if (index < 0)
+                return true;
+
+            if (Panel is not { IsMeasureValid: true, IsArrangeValid: true } || !IsEffectivelyVisible)
+                return false;
+
+            _pendingScrollIntoViewIndex = -1;
+
+            // Try to scroll, but ignore the return value. We don't want to return false if this fails:
+            // this would requeue a request that might never been be fulfilled because items changed.
+            _ = TryScrollIntoViewNow(index);
+
+            // Executing the scroll may have prepared containers whose handlers requested a new
+            // scroll: in that case keep the request queued so it gets executed as well.
+            return _pendingScrollIntoViewIndex < 0;
         }
 
-        /// <inheritdoc/>
-        void ILogicalScrollable.RaiseScrollInvalidated(EventArgs e)
+        protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
         {
-            _scrollInvalidated?.Invoke(this, e);
+            base.OnAttachedToVisualTree(e);
+
+            if (_pendingScrollIntoViewIndex >= 0 && this.GetLayoutRoot()?.LayoutManager is IBringIntoViewLayoutManager layoutManager)
+                layoutManager.EnqueueBringIntoView(_scrollIntoViewRequest ??= new(this));
         }
 
-        public override void ScrollIntoView(int index)
+        private sealed class ScrollIntoViewRequest(ItemsPresenter presenter)
+            : BringIntoViewRequest(presenter)
         {
-            Virtualizer?.ScrollIntoView(index);
+            public override bool TryExecute()
+                => presenter.TryExecutePendingScrollIntoView();
         }
 
-        /// <inheritdoc/>
-        protected override Size MeasureOverride(Size availableSize)
+        protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
         {
-            return Virtualizer?.MeasureOverride(availableSize) ?? Size.Empty;
+            base.OnPropertyChanged(change);
+
+            if (change.Property == TemplatedParentProperty)
+            {
+                ResetState();
+                ItemsControl = null;
+
+                if (change.NewValue is ItemsControl itemsControl)
+                {
+                    ItemsControl = itemsControl;
+                    ItemsControl.RegisterItemsPresenter(this);
+                }
+            }
+            else if (change.Property == ItemsPanelProperty)
+            {
+                ResetState();
+                InvalidateMeasure();
+            }
         }
 
-        protected override Size ArrangeOverride(Size finalSize)
+        internal void Refresh()
         {
-            return Virtualizer?.ArrangeOverride(finalSize) ?? Size.Empty;
+            if (Panel is VirtualizingPanel v)
+                v.Refresh();
+            else
+                _generator?.Refresh();
         }
 
-        /// <inheritdoc/>
-        protected override void PanelCreated(IPanel panel)
+        private void ResetState()
         {
-            Virtualizer?.Dispose();
-            Virtualizer = ItemVirtualizer.Create(this);
-            _scrollInvalidated?.Invoke(this, EventArgs.Empty);
-
-            KeyboardNavigation.SetTabNavigation(
-                (InputElement)Panel,
-                KeyboardNavigation.GetTabNavigation(this));
+            _generator?.Dispose();
+            _generator = null;
+            LogicalChildren.Clear();
+            VisualChildren.Clear();
+            (Panel as VirtualizingPanel)?.Detach();
+            Panel = null;
         }
 
-        protected override void ItemsChanged(NotifyCollectionChangedEventArgs e)
+        private void CreateSimplePanelGenerator()
         {
-            Virtualizer?.ItemsChanged(Items, e);
+            Debug.Assert(Panel is not VirtualizingPanel);
+
+            if (ItemsControl is null || Panel is null)
+                return;
+
+            _generator?.Dispose();
+            _generator = new(this);
         }
 
-        private Vector CoerceOffset(Vector value)
+        internal Control? ContainerFromIndex(int index)
         {
-            var scrollable = (ILogicalScrollable)this;
-            var maxX = Math.Max(scrollable.Extent.Width - scrollable.Viewport.Width, 0);
-            var maxY = Math.Max(scrollable.Extent.Height - scrollable.Viewport.Height, 0);
-            return new Vector(Clamp(value.X, 0, maxX), Clamp(value.Y, 0, maxY));
+            if (Panel is VirtualizingPanel v)
+                return v.ContainerFromIndex(index);
+            return index >= 0 && index < Panel?.Children.Count ? Panel.Children[index] : null;
         }
 
-        private void VirtualizationModeChanged(AvaloniaPropertyChangedEventArgs e)
+        internal IEnumerable<Control>? GetRealizedContainers()
         {
-            Virtualizer?.Dispose();
-            Virtualizer = ItemVirtualizer.Create(this);
-            _scrollInvalidated?.Invoke(this, EventArgs.Empty);
+            if (Panel is VirtualizingPanel v)
+                return v.GetRealizedContainers();
+            return Panel?.Children;
         }
+        
+        internal int IndexFromContainer(Control container)
+        {
+            if (Panel is VirtualizingPanel v)
+                return v.IndexFromContainer(container);
+            return Panel?.Children.IndexOf(container) ?? -1;
+        }
+
+        private void OnLogicalScrollInvalidated(object? sender, EventArgs e) => _scrollInvalidated?.Invoke(this, e);
     }
 }

@@ -15,8 +15,22 @@ using System.Collections.Generic;
 
 namespace Avalonia.Controls.UnitTests
 {
-    public class ContentControlTests
+    public class ContentControlTests : ScopedTestBase
     {
+        [Fact]
+        public void Empty_PseudoClass_Should_Track_Content()
+        {
+            var target = new ContentControl();
+
+            Assert.Contains(":empty", target.Classes);
+
+            target.Content = "Content";
+            Assert.DoesNotContain(":empty", target.Classes);
+
+            target.Content = null;
+            Assert.Contains(":empty", target.Classes);
+        }
+
         [Fact]
         public void Template_Should_Be_Instantiated()
         {
@@ -24,9 +38,9 @@ namespace Avalonia.Controls.UnitTests
             target.Content = "Foo";
             target.Template = GetTemplate();
             target.ApplyTemplate();
-            ((ContentPresenter)target.Presenter).UpdateChild();
+            target.Presenter!.UpdateChild();
 
-            var child = ((IVisual)target).VisualChildren.Single();
+            var child = target.VisualChildren.Single();
             Assert.IsType<Border>(child);
             child = child.VisualChildren.Single();
             Assert.IsType<ContentPresenter>(child);
@@ -37,22 +51,28 @@ namespace Avalonia.Controls.UnitTests
         [Fact]
         public void Templated_Children_Should_Be_Styled()
         {
-            var root = new TestRoot();
-            var target = new ContentControl();
-            var styler = new Mock<IStyler>();
+            var root = new TestRoot
+            {
+                Styles =
+                {
+                    new Style(x => x.Is<Control>())
+                    {
+                        Setters = { new Setter(Control.TagProperty, "foo") }
+                    }
+                }
+            };
 
-            AvaloniaLocator.CurrentMutable.Bind<IStyler>().ToConstant(styler.Object);
+            var target = new ContentControl();
+
             target.Content = "Foo";
             target.Template = GetTemplate();
             root.Child = target;
 
             target.ApplyTemplate();
-            target.Presenter.ApplyTemplate();
+            target.Presenter!.ApplyTemplate();
 
-            styler.Verify(x => x.ApplyStyles(It.IsAny<ContentControl>()), Times.Once());
-            styler.Verify(x => x.ApplyStyles(It.IsAny<Border>()), Times.Once());
-            styler.Verify(x => x.ApplyStyles(It.IsAny<ContentPresenter>()), Times.Once());
-            styler.Verify(x => x.ApplyStyles(It.IsAny<TextBlock>()), Times.Once());
+            foreach (var child in target.GetTemplateDescendants().OfType<Control>())
+                Assert.Equal("foo", child.Tag);
         }
 
         [Fact]
@@ -64,9 +84,10 @@ namespace Avalonia.Controls.UnitTests
             target.Template = GetTemplate();
             target.Content = child;
             target.ApplyTemplate();
-            ((ContentPresenter)target.Presenter).UpdateChild();
+            target.Presenter!.UpdateChild();
 
             var contentPresenter = child.GetVisualParent<ContentPresenter>();
+            Assert.NotNull(contentPresenter);
             Assert.Equal(target, contentPresenter.TemplatedParent);
         }
 
@@ -79,7 +100,7 @@ namespace Avalonia.Controls.UnitTests
             target.Template = GetTemplate();
             target.Content = child;
             target.ApplyTemplate();
-            ((ContentPresenter)target.Presenter).UpdateChild();
+            target.Presenter!.UpdateChild();
 
             Assert.Null(child.TemplatedParent);
         }
@@ -111,7 +132,7 @@ namespace Avalonia.Controls.UnitTests
             var child = new Control();
             target.Content = child;
             target.ApplyTemplate();
-            ((ContentPresenter)target.Presenter).UpdateChild();
+            target.Presenter!.UpdateChild();
 
             Assert.Equal(child.Parent, target);
             Assert.Equal(child.GetLogicalParent(), target);
@@ -129,7 +150,7 @@ namespace Avalonia.Controls.UnitTests
 
             target.Content = "Foo";
             target.ApplyTemplate();
-            ((ContentPresenter)target.Presenter).UpdateChild();
+            target.Presenter!.UpdateChild();
 
             var child = target.Presenter.Child;
 
@@ -146,7 +167,7 @@ namespace Avalonia.Controls.UnitTests
 
             target.Content = "Foo";
             target.ApplyTemplate();
-            ((ContentPresenter)target.Presenter).UpdateChild();
+            target.Presenter!.UpdateChild();
 
             var child = target.Presenter.Child;
 
@@ -186,7 +207,7 @@ namespace Avalonia.Controls.UnitTests
             target.Template = GetTemplate();
             target.Content = child;
             target.ApplyTemplate();
-            ((ContentPresenter)target.Presenter).UpdateChild();
+            target.Presenter!.UpdateChild();
 
             Assert.True(called);
         }
@@ -201,12 +222,12 @@ namespace Avalonia.Controls.UnitTests
             target.Template = GetTemplate();
             target.Content = child;
             target.ApplyTemplate();
-            ((ContentPresenter)target.Presenter).UpdateChild();
+            target.Presenter!.UpdateChild();
 
             ((ILogical)target).LogicalChildren.CollectionChanged += (s, e) => called = true;
 
             target.Content = null;
-            ((ContentPresenter)target.Presenter).UpdateChild();
+            target.Presenter.UpdateChild();
 
             Assert.True(called);
         }
@@ -222,7 +243,7 @@ namespace Avalonia.Controls.UnitTests
             target.Template = GetTemplate();
             target.Content = child1;
             target.ApplyTemplate();
-            ((ContentPresenter)target.Presenter).UpdateChild();
+            target.Presenter!.UpdateChild();
 
             ((ILogical)target).LogicalChildren.CollectionChanged += (s, e) => called = true;
 
@@ -239,14 +260,14 @@ namespace Avalonia.Controls.UnitTests
 
             target.Template = GetTemplate();
             target.ApplyTemplate();
-            ((ContentPresenter)target.Presenter).UpdateChild();
+            target.Presenter!.UpdateChild();
 
             target.Content = "Foo";
-            ((ContentPresenter)target.Presenter).UpdateChild();
-            Assert.Equal("Foo", ((TextBlock)target.Presenter.Child).Text);
+            target.Presenter.UpdateChild();
+            Assert.Equal("Foo", ((TextBlock)target.Presenter.Child!).Text);
             target.Content = "Bar";
-            ((ContentPresenter)target.Presenter).UpdateChild();
-            Assert.Equal("Bar", ((TextBlock)target.Presenter.Child).Text);
+            target.Presenter.UpdateChild();
+            Assert.Equal("Bar", ((TextBlock)target.Presenter.Child!).Text);
         }
 
         [Fact]
@@ -257,9 +278,9 @@ namespace Avalonia.Controls.UnitTests
             target.Template = GetTemplate();
             target.Content = "Foo";
             target.ApplyTemplate();
-            ((ContentPresenter)target.Presenter).UpdateChild();
+            target.Presenter!.UpdateChild();
 
-            Assert.Equal("Foo", target.Presenter.Child.DataContext);
+            Assert.Equal("Foo", target.Presenter.Child!.DataContext);
         }
 
         [Fact]
@@ -270,29 +291,29 @@ namespace Avalonia.Controls.UnitTests
             target.Template = GetTemplate();
             target.Content = new TextBlock();
             target.ApplyTemplate();
-            ((ContentPresenter)target.Presenter).UpdateChild();
+            target.Presenter!.UpdateChild();
 
-            Assert.Null(target.Presenter.Child.DataContext);
+            Assert.Null(target.Presenter.Child!.DataContext);
         }
 
         [Fact]
         public void Binding_ContentTemplate_After_Content_Does_Not_Leave_Orpaned_TextBlock()
         {
             // Test for #1271.
-            var children = new List<IControl>();
+            var children = new List<Control?>();
             var presenter = new ContentPresenter();
 
             // The content and then the content template property need to be bound with delayed bindings
             // as they are in Avalonia.Markup.Xaml.
             DelayedBinding.Add(presenter, ContentPresenter.ContentProperty, new Binding("Content")
             {
-                Priority = BindingPriority.TemplatedParent,
+                Priority = BindingPriority.Template,
                 RelativeSource = new RelativeSource(RelativeSourceMode.TemplatedParent),
             });
 
             DelayedBinding.Add(presenter, ContentPresenter.ContentTemplateProperty, new Binding("ContentTemplate")
             {
-                Priority = BindingPriority.TemplatedParent,
+                Priority = BindingPriority.Template,
                 RelativeSource = new RelativeSource(RelativeSourceMode.TemplatedParent),
             });
 
@@ -322,7 +343,7 @@ namespace Avalonia.Controls.UnitTests
                 x => Assert.IsType<TextBlock>(x),
                 x => Assert.IsType<Canvas>(x));
 
-            var textBlock = (TextBlock)children[1];
+            var textBlock = (TextBlock)children[1]!;
 
             // The leak in #1271 was caused by the TextBlock's logical parent not being cleared when
             // it is replaced by the Canvas.
@@ -332,43 +353,43 @@ namespace Avalonia.Controls.UnitTests
         [Fact]
         public void Should_Set_Child_LogicalParent_After_Removing_And_Adding_Back_To_Logical_Tree()
         {
-            using (UnitTestApplication.Start(TestServices.RealStyler))
+            var target = new ContentControl();
+            var root = new TestRoot
             {
-                var target = new ContentControl();
-                var root = new TestRoot
+                Styles =
                 {
-                    Styles =
+                    new Style(x => x.OfType<ContentControl>())
                     {
-                        new Style(x => x.OfType<ContentControl>())
+                        Setters =
                         {
-                            Setters =
-                            {
-                                new Setter(ContentControl.TemplateProperty, GetTemplate()),
-                            }
+                            new Setter(ContentControl.TemplateProperty, GetTemplate()),
                         }
-                    },
-                    Child = target
-                };
+                    }
+                },
+                Child = target
+            };
 
-                target.Content = "Foo";
-                target.ApplyTemplate();
-                target.Presenter.ApplyTemplate();
+            target.Content = "Foo";
+            target.ApplyTemplate();
+            target.Presenter!.ApplyTemplate();
 
-                Assert.Equal(target, target.Presenter.Child.LogicalParent);
+            Assert.Equal(target, target.Presenter!.Child!.GetLogicalParent());
+            Assert.Equal(new[] { target.Presenter.Child }, target.LogicalChildren);
 
-                root.Child = null;
+            root.Child = null;
 
-                Assert.Null(target.Template);
+            target.Content = null;
 
-                target.Content = null;
-                root.Child = target;
-                target.Content = "Bar";
+            Assert.Empty(target.LogicalChildren);
 
-                Assert.Equal(target, target.Presenter.Child.LogicalParent);
-            }
+            root.Child = target;
+            target.Content = "Bar";
+
+            Assert.Equal(target, target.Presenter.Child!.GetLogicalParent());
+            Assert.Equal(new[] { target.Presenter.Child }, target.LogicalChildren);
         }
 
-        private FuncControlTemplate GetTemplate()
+        private static FuncControlTemplate GetTemplate()
         {
             return new FuncControlTemplate<ContentControl>((parent, scope) =>
             {

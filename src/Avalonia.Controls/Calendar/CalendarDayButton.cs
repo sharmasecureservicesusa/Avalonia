@@ -1,10 +1,11 @@
 ﻿// (c) Copyright Microsoft Corporation.
 // This source is subject to the Microsoft Public License (Ms-PL).
-// Please see http://go.microsoft.com/fwlink/?LinkID=131993 for details.
+// Please see https://go.microsoft.com/fwlink/?LinkID=131993 for details.
 // All other rights reserved.
 
 using System;
 using System.Globalization;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls.Metadata;
 using Avalonia.Input;
 
@@ -34,13 +35,13 @@ namespace Avalonia.Controls.Primitives
             : base()
         {
             //Focusable = false;
-            Content = DefaultContent.ToString(CultureInfo.CurrentCulture);
+            SetCurrentValue(ContentProperty, DefaultContent.ToString(CultureInfo.CurrentCulture));
         }
 
         /// <summary>
         /// Gets or sets the Calendar associated with this button.
         /// </summary>
-        internal Calendar Owner { get; set; }
+        internal Calendar? Owner { get; set; }
         internal int Index { get; set; }
 
         /// <summary>
@@ -49,7 +50,7 @@ namespace Avalonia.Controls.Primitives
         /// </summary>
         internal bool IsCurrent
         {
-            get { return _isCurrent; }
+            get => _isCurrent;
             set
             {
                 if (_isCurrent != value)
@@ -93,7 +94,7 @@ namespace Avalonia.Controls.Primitives
         /// </summary>
         internal bool IsBlackout
         {
-            get { return _isBlackout; }
+            get => _isBlackout;
             set
             {
                 if (_isBlackout != value)
@@ -110,7 +111,7 @@ namespace Avalonia.Controls.Primitives
         /// </summary>
         internal bool IsToday
         {
-            get { return _isToday; }
+            get => _isToday;
             set
             {
                 if (_isToday != value)
@@ -125,7 +126,7 @@ namespace Avalonia.Controls.Primitives
         /// </summary>
         internal bool IsInactive
         {
-            get { return _isInactive; }
+            get => _isInactive;
             set
             {
                 if (_isInactive != value)
@@ -141,7 +142,7 @@ namespace Avalonia.Controls.Primitives
         /// </summary>
         internal bool IsSelected
         {
-            get { return _isSelected; }
+            get => _isSelected;
             set
             {
                 if (_isSelected != value)
@@ -156,6 +157,8 @@ namespace Avalonia.Controls.Primitives
         {
             SetPseudoClasses();
         }
+
+        protected override AutomationPeer OnCreateAutomationPeer() => new CalendarDayButtonAutomationPeer(this);
 
         private void SetPseudoClasses()
         {
@@ -177,7 +180,7 @@ namespace Avalonia.Controls.Primitives
         /// stylus touches the tablet PC) while the mouse pointer is over a
         /// UIElement.
         /// </summary>
-        public event EventHandler<PointerPressedEventArgs> CalendarDayButtonMouseDown;
+        public event EventHandler<PointerPressedEventArgs>? CalendarDayButtonMouseDown;
 
         /// <summary>
         /// Occurs when the left mouse button is released (or the tip of the
@@ -185,7 +188,7 @@ namespace Avalonia.Controls.Primitives
         /// stylus) is over a UIElement (or while a UIElement holds mouse
         /// capture).
         /// </summary>
-        public event EventHandler<PointerReleasedEventArgs> CalendarDayButtonMouseUp;
+        public event EventHandler<PointerReleasedEventArgs>? CalendarDayButtonMouseUp;
 
         /// <summary>
         /// Provides class handling for the MouseLeftButtonDown event that

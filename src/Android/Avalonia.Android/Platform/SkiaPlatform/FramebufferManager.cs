@@ -1,4 +1,5 @@
-﻿using Avalonia.Controls.Platform.Surfaces;
+﻿using System;
+using Avalonia.Platform.Surfaces;
 using Avalonia.Platform;
 
 namespace Avalonia.Android.Platform.SkiaPlatform
@@ -12,6 +13,10 @@ namespace Avalonia.Android.Platform.SkiaPlatform
             _topLevel = topLevel;
         }
 
-        public ILockedFramebuffer Lock() => new AndroidFramebuffer(_topLevel.InternalView.Holder.Surface, _topLevel.RenderScaling);
+        public ILockedFramebuffer Lock() => new AndroidFramebuffer(
+            _topLevel.InternalView ?? throw new InvalidOperationException("TopLevel.InternalView was not expected to be null."),
+            _topLevel.RenderScaling);
+
+        public IFramebufferRenderTarget CreateFramebufferRenderTarget() => new FuncFramebufferRenderTarget(Lock);
     }
 }

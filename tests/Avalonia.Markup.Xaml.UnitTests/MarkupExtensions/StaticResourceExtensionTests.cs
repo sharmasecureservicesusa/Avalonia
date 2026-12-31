@@ -27,10 +27,10 @@ namespace Avalonia.Markup.Xaml.UnitTests.MarkupExtensions
 </UserControl>";
 
             var userControl = (UserControl)AvaloniaRuntimeXamlLoader.Load(xaml);
-            var border = userControl.FindControl<Border>("border");
+            var border = userControl.GetControl<Border>("border");
 
-            var brush = (ISolidColorBrush)border.Background;
-            Assert.Equal(0xff506070, brush.Color.ToUint32());
+            var brush = Assert.IsAssignableFrom<ISolidColorBrush>(border.Background);
+            Assert.Equal(0xff506070, brush.Color.ToUInt32());
         }
 
         [Fact]
@@ -47,7 +47,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.MarkupExtensions
 </UserControl>";
 
             var userControl = (UserControl)AvaloniaRuntimeXamlLoader.Load(xaml);
-            var border = userControl.FindControl<Border>("border");
+            var border = userControl.GetControl<Border>("border");
 
             Assert.Equal(5, Grid.GetColumn(border));
         }
@@ -70,10 +70,10 @@ namespace Avalonia.Markup.Xaml.UnitTests.MarkupExtensions
 </UserControl>";
 
             var userControl = (UserControl)AvaloniaRuntimeXamlLoader.Load(xaml);
-            var border = userControl.FindControl<Border>("border");
+            var border = userControl.GetControl<Border>("border");
 
-            var brush = (ISolidColorBrush)border.Background;
-            Assert.Equal(0xff506070, brush.Color.ToUint32());
+            var brush = Assert.IsAssignableFrom<ISolidColorBrush>(border.Background);
+            Assert.Equal(0xff506070, brush.Color.ToUInt32());
         }
 
         [Fact]
@@ -81,7 +81,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.MarkupExtensions
         {
             using (StyledWindow())
             {
-                Application.Current.Resources.Add("brush", new SolidColorBrush(0xff506070));
+                Application.Current!.Resources.Add("brush", new SolidColorBrush(0xff506070));
 
                 var xaml = @"
 <Window xmlns='https://github.com/avaloniaui'
@@ -90,10 +90,10 @@ namespace Avalonia.Markup.Xaml.UnitTests.MarkupExtensions
 </Window>";
 
                 var window = (Window)AvaloniaRuntimeXamlLoader.Load(xaml);
-                var border = window.FindControl<Border>("border");
+                var border = window.GetControl<Border>("border");
 
-                var brush = (SolidColorBrush)border.Background;
-                Assert.Equal(0xff506070, brush.Color.ToUint32());
+                var brush = Assert.IsAssignableFrom<SolidColorBrush>(border.Background);
+                Assert.Equal(0xff506070, brush.Color.ToUInt32());
             }
         }
 
@@ -117,10 +117,10 @@ namespace Avalonia.Markup.Xaml.UnitTests.MarkupExtensions
 </UserControl>";
 
             var userControl = (UserControl)AvaloniaRuntimeXamlLoader.Load(xaml);
-            var border = userControl.FindControl<Border>("border");
+            var border = userControl.GetControl<Border>("border");
 
-            var brush = (ISolidColorBrush)border.Background;
-            Assert.Equal(0xff506070, brush.Color.ToUint32());
+            var brush = Assert.IsAssignableFrom<ISolidColorBrush>(border.Background);
+            Assert.Equal(0xff506070, brush.Color.ToUInt32());
         }
 
         [Fact]
@@ -147,10 +147,10 @@ namespace Avalonia.Markup.Xaml.UnitTests.MarkupExtensions
 </UserControl>";
 
             var userControl = (UserControl)AvaloniaRuntimeXamlLoader.Load(xaml);
-            var border = userControl.FindControl<Border>("border");
+            var border = userControl.GetControl<Border>("border");
 
-            var brush = (ISolidColorBrush)border.Background;
-            Assert.Equal(0xff506070, brush.Color.ToUint32());
+            var brush = Assert.IsAssignableFrom<ISolidColorBrush>(border.Background);
+            Assert.Equal(0xff506070, brush.Color.ToUInt32());
         }
 
         [Fact]
@@ -158,7 +158,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.MarkupExtensions
         {
             using (UnitTestApplication.Start(TestServices.StyledWindow))
             {
-                Application.Current.Resources.Add("brush", new SolidColorBrush(0xff506070));
+                Application.Current!.Resources.Add("brush", new SolidColorBrush(0xff506070));
 
                 var xaml = @"
 <UserControl xmlns='https://github.com/avaloniaui'
@@ -167,15 +167,15 @@ namespace Avalonia.Markup.Xaml.UnitTests.MarkupExtensions
 </UserControl>";
 
                 var userControl = (UserControl)AvaloniaRuntimeXamlLoader.Load(xaml);
-                var border = userControl.FindControl<Border>("border");
+                var border = userControl.GetControl<Border>("border");
 
                 // We don't actually know where the global styles are until we attach the control
                 // to a window, as Window has StylingParent set to Application.
                 var window = new Window { Content = userControl };
                 window.Show();
 
-                var brush = (SolidColorBrush)border.Background;
-                Assert.Equal(0xff506070, brush.Color.ToUint32());
+                var brush = Assert.IsAssignableFrom<SolidColorBrush>(border.Background);
+                Assert.Equal(0xff506070, brush.Color.ToUInt32());
             }
         }
 
@@ -199,10 +199,10 @@ namespace Avalonia.Markup.Xaml.UnitTests.MarkupExtensions
 </Window>";
 
                 var window = (Window)AvaloniaRuntimeXamlLoader.Load(xaml);
-                var button = window.FindControl<Button>("button");
-                var brush = (ISolidColorBrush)button.Background;
+                var button = window.GetControl<Button>("button");
+                var brush = Assert.IsAssignableFrom<ISolidColorBrush>(button.Background);
 
-                Assert.Equal(0xff506070, brush.Color.ToUint32());
+                Assert.Equal(0xff506070, brush.Color.ToUInt32());
             }
         }
 
@@ -228,17 +228,19 @@ namespace Avalonia.Markup.Xaml.UnitTests.MarkupExtensions
 </Window>";
 
                 var window = (Window)AvaloniaRuntimeXamlLoader.Load(xaml);
-                var button = window.FindControl<Button>("button");
-                var brush = (ISolidColorBrush)button.Background;
+                var button = window.GetControl<Button>("button");
+                var brush = Assert.IsAssignableFrom<ISolidColorBrush>(button.Background);
 
-                Assert.Equal(0xff506070, brush.Color.ToUint32());
+                Assert.Equal(0xff506070, brush.Color.ToUInt32());
             }
         }
 
         [Fact]
         public void StaticResource_Can_Be_Assigned_To_Setter_In_Styles_File()
         {
-            var styleXaml = @"
+            var documents = new[]
+            {
+                new RuntimeXamlLoaderDocument(new Uri("avares://Tests/Style.xaml"), @"
 <Styles xmlns='https://github.com/avaloniaui'
         xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
     <Styles.Resources>
@@ -248,24 +250,25 @@ namespace Avalonia.Markup.Xaml.UnitTests.MarkupExtensions
     <Style Selector='Border'>
         <Setter Property='Background' Value='{StaticResource brush}'/>
     </Style>
-</Styles>";
-
-            using (StyledWindow(assets: ("test:style.xaml", styleXaml)))
-            {
-                var xaml = @"
+</Styles>"),
+                new RuntimeXamlLoaderDocument(@"
 <Window xmlns='https://github.com/avaloniaui'
         xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
     <Window.Styles>
-        <StyleInclude Source='test:style.xaml'/>
+        <StyleInclude Source='avares://Tests/Style.xaml'/>
     </Window.Styles>
     <Border Name='border'/>
-</Window>";
+</Window>")
+            };
 
-                var window = (Window)AvaloniaRuntimeXamlLoader.Load(xaml);
-                var border = window.FindControl<Border>("border");
-                var brush = (ISolidColorBrush)border.Background;
+            using (StyledWindow())
+            {
+                var compiled = AvaloniaRuntimeXamlLoader.LoadGroup(documents);
+                var window = Assert.IsType<Window>(compiled[1]);
+                var border = window.GetControl<Border>("border");
+                var brush = Assert.IsAssignableFrom<ISolidColorBrush>(border.Background);
 
-                Assert.Equal(0xff506070, brush.Color.ToUint32());
+                Assert.Equal(0xff506070, brush.Color.ToUInt32());
             }
         }
 
@@ -284,10 +287,10 @@ namespace Avalonia.Markup.Xaml.UnitTests.MarkupExtensions
 </UserControl>";
 
             var userControl = (UserControl)AvaloniaRuntimeXamlLoader.Load(xaml);
-            var border = userControl.FindControl<Border>("border");
+            var border = userControl.GetControl<Border>("border");
 
-            var brush = (SolidColorBrush)border.Background;
-            Assert.Equal(0xff506070, brush.Color.ToUint32());
+            var brush = Assert.IsAssignableFrom<SolidColorBrush>(border.Background);
+            Assert.Equal(0xff506070, brush.Color.ToUInt32());
         }
 
         [Fact]
@@ -303,15 +306,17 @@ namespace Avalonia.Markup.Xaml.UnitTests.MarkupExtensions
 </Styles>";
 
             var styles = (Styles)AvaloniaRuntimeXamlLoader.Load(xaml);
-            var brush = (SolidColorBrush)styles.Resources["brush"];
+            var brush = Assert.IsAssignableFrom<SolidColorBrush>(styles.Resources["brush"]);
 
-            Assert.Equal(0xff506070, brush.Color.ToUint32());
+            Assert.Equal(0xff506070, brush.Color.ToUInt32());
         }
 
         [Fact]
         public void StaticResource_Can_Be_Assigned_To_Property_In_ControlTemplate_In_Styles_File()
         {
-            var styleXaml = @"
+            var documents = new[]
+            {
+                new RuntimeXamlLoaderDocument(new Uri("avares://Tests/Style.xaml"), @"
 <Styles xmlns='https://github.com/avaloniaui'
         xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
     <Styles.Resources>
@@ -325,28 +330,29 @@ namespace Avalonia.Markup.Xaml.UnitTests.MarkupExtensions
             </ControlTemplate>
         </Setter>
     </Style>
-</Styles>";
-
-            using (StyledWindow(assets: ("test:style.xaml", styleXaml)))
-            {
-                var xaml = @"
+</Styles>"),
+                new RuntimeXamlLoaderDocument(@"
 <Window xmlns='https://github.com/avaloniaui'
         xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
     <Window.Styles>
-        <StyleInclude Source='test:style.xaml'/>
+        <StyleInclude Source='avares://Tests/Style.xaml'/>
     </Window.Styles>
     <Button Name='button'/>
-</Window>";
+</Window>")
+            };
 
-                var window = (Window)AvaloniaRuntimeXamlLoader.Load(xaml);
-                var button = window.FindControl<Button>("button");
+            using (StyledWindow())
+            {
+                var compiled = AvaloniaRuntimeXamlLoader.LoadGroup(documents);
+                var window = Assert.IsType<Window>(compiled[1]);
+                var button = window.GetControl<Button>("button");
 
                 window.Show();
 
                 var border = (Border)button.GetVisualChildren().Single();
-                var brush = (ISolidColorBrush)border.Background;
-                
-                Assert.Equal(0xff506070, brush.Color.ToUint32());
+                var brush = Assert.IsAssignableFrom<ISolidColorBrush>(border.Background);
+
+                Assert.Equal(0xff506070, brush.Color.ToUInt32());
             }
         }
 
@@ -366,7 +372,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.MarkupExtensions
 </UserControl>";
 
             var userControl = (UserControl)AvaloniaRuntimeXamlLoader.Load(xaml);
-            var listBox = userControl.FindControl<ListBox>("listBox");
+            var listBox = userControl.GetControl<ListBox>("listBox");
 
             Assert.NotNull(listBox.ItemTemplate);
         }
@@ -388,7 +394,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.MarkupExtensions
 </Window>";
 
                 var window = (Window)AvaloniaRuntimeXamlLoader.Load(xaml);
-                var textBlock = window.FindControl<TextBlock>("textBlock");
+                var textBlock = window.GetControl<TextBlock>("textBlock");
 
                 window.DataContext = "foo";
                 window.ApplyTemplate();
@@ -419,7 +425,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.MarkupExtensions
                 var window = (Window)AvaloniaRuntimeXamlLoader.Load(xaml);
 
                 window.DataContext = "foo";
-                var presenter = window.FindControl<ContentPresenter>("presenter");
+                var presenter = window.GetControl<ContentPresenter>("presenter");
 
                 window.Show();
 
@@ -469,6 +475,40 @@ namespace Avalonia.Markup.Xaml.UnitTests.MarkupExtensions
         }
 
         [Fact]
+        public void StaticResource_Is_Correctly_Chosen_For_DeferredContent()
+        {
+            using (StyledWindow())
+            {
+                var window = (Window)AvaloniaRuntimeXamlLoader.Load(@"
+<Window xmlns='https://github.com/avaloniaui'
+        xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
+        xmlns:local='clr-namespace:Avalonia.Markup.Xaml.UnitTests.MarkupExtensions;assembly=Avalonia.Markup.Xaml.UnitTests'>
+
+  <Window.Resources>
+    <Color x:Key='Color'>Purple</Color>
+  </Window.Resources>
+
+  <Border>
+   <Border.Resources>
+      <Color x:Key='Color'>Red</Color>
+      <SolidColorBrush x:Key='Brush' Color='{StaticResource Color}' />
+    </Border.Resources>
+    <TextBlock Foreground='{StaticResource Brush}' />
+  </Border>
+
+</Window>");
+
+                window.Show();
+
+                var textBlock = window.GetVisualDescendants().OfType<TextBlock>().Single();
+
+                Assert.NotNull(textBlock);
+                var brush = Assert.IsAssignableFrom<ISolidColorBrush>(textBlock.Foreground);
+                Assert.Equal(Colors.Red, brush.Color);
+            }
+        }
+
+        [Fact]
         public void Control_Property_Is_Not_Updated_When_Parent_Is_Changed()
         {
             var xaml = @"
@@ -482,15 +522,15 @@ namespace Avalonia.Markup.Xaml.UnitTests.MarkupExtensions
 </UserControl>";
 
             var userControl = (UserControl)AvaloniaRuntimeXamlLoader.Load(xaml);
-            var border = userControl.FindControl<Border>("border");
+            var border = userControl.GetControl<Border>("border");
 
-            var brush = (ISolidColorBrush)border.Background;
-            Assert.Equal(0xff506070, brush.Color.ToUint32());
+            var brush = Assert.IsAssignableFrom<ISolidColorBrush>(border.Background);
+            Assert.Equal(0xff506070, brush.Color.ToUInt32());
 
             userControl.Content = null;
 
-            brush = (ISolidColorBrush)border.Background;
-            Assert.Equal(0xff506070, brush.Color.ToUint32());
+            brush = Assert.IsAssignableFrom<ISolidColorBrush>(border.Background);
+            Assert.Equal(0xff506070, brush.Color.ToUInt32());
         }
 
         [Fact]
@@ -507,16 +547,42 @@ namespace Avalonia.Markup.Xaml.UnitTests.MarkupExtensions
 </UserControl>";
 
             var userControl = (UserControl)AvaloniaRuntimeXamlLoader.Load(xaml);
-            var border = userControl.FindControl<Border>("border");
+            var border = userControl.GetControl<Border>("border");
 
-            var brush = (ISolidColorBrush)border.Background;
-            Assert.Equal(0xff506070, brush.Color.ToUint32());
+            var brush = Assert.IsAssignableFrom<ISolidColorBrush>(border.Background);
+            Assert.Equal(0xff506070, brush.Color.ToUInt32());
         }
 
-        private IDisposable StyledWindow(params (string, string)[] assets)
+        [Fact]
+        public void Automatically_Converts_Color_To_SolidColorBrush_From_Setter()
+        {
+            using (StyledWindow())
+            {
+                var xaml = @"
+<Window xmlns='https://github.com/avaloniaui'
+        xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
+    <Window.Resources>
+        <Color x:Key='color'>#ff506070</Color>
+    </Window.Resources>
+    <Window.Styles>
+        <Style Selector='Button'>
+            <Setter Property='Background' Value='{StaticResource color}'/>
+        </Style>
+    </Window.Styles>
+    <Button Name='button'/>
+</Window>";
+
+                var window = (Window)AvaloniaRuntimeXamlLoader.Load(xaml);
+                var button = window.GetControl<Button>("button");
+                var brush = Assert.IsAssignableFrom<ISolidColorBrush>(button.Background);
+
+                Assert.Equal(0xff506070, brush.Color.ToUInt32());
+            }
+        }
+
+        private static IDisposable StyledWindow(params (string, string)[] assets)
         {
             var services = TestServices.StyledWindow.With(
-                assetLoader: new MockAssetLoader(assets),
                 theme: () => new Styles
                 {
                     WindowStyle(),
@@ -525,7 +591,7 @@ namespace Avalonia.Markup.Xaml.UnitTests.MarkupExtensions
             return UnitTestApplication.Start(services);
         }
 
-        private Style WindowStyle()
+        private static Style WindowStyle()
         {
             return new Style(x => x.OfType<Window>())
             {

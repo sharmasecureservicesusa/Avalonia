@@ -22,10 +22,11 @@ namespace Avalonia.DesignerSupport.Remote.HtmlTransport
         private SimpleWebSocket _pendingSocket;
         private bool _disposed;
         private object _lock = new object();
+        private Uri _listenUri;
+        private Guid _secretCookie;
         private AutoResetEvent _wakeup = new AutoResetEvent(false);
         private FrameMessage _lastFrameMessage = null;
         private FrameMessage _lastSentFrameMessage = null;
-        private RequestViewportResizeMessage _lastViewportRequest;
         private Action<IAvaloniaRemoteTransportConnection, object> _onMessage;
         private Action<IAvaloniaRemoteTransportConnection, Exception> _onException;
         
@@ -42,6 +43,7 @@ namespace Avalonia.DesignerSupport.Remote.HtmlTransport
             if (listenUri.Scheme != "http")
                 throw new ArgumentException("URI scheme is not HTTP.", nameof(listenUri));
 
+            _listenUri = listenUri;
             var resourcePrefix = "Avalonia.DesignerSupport.Remote.HtmlTransport.webapp.build.";
             _resources = typeof(HtmlWebSocketTransport).Assembly.GetManifestResourceNames()
                 .Where(r => r.StartsWith(resourcePrefix, StringComparison.OrdinalIgnoreCase)
@@ -57,10 +59,21 @@ namespace Avalonia.DesignerSupport.Remote.HtmlTransport
                         {
                             var ms = new MemoryStream();
                             s.CopyTo(ms);
-                            return ms.ToArray();
+                            var currentIndexBytes = ms.ToArray();
+                            if (r == resourcePrefix + "index.html.gz" && ms.CanWrite)
+                            { 
+                                _secretCookie = Guid.NewGuid();
+                                var resultIndexString = Encoding.Default.GetString(currentIndexBytes)
+                                                                        .Replace("PREVIEWER_SECURITY_COOKIE", _secretCookie.ToString());
+                                var resultIndexBytes = Encoding.UTF8.GetBytes(resultIndexString);
+                                
+                                ms.Write(resultIndexBytes, 0, resultIndexBytes.Length);
+                                return resultIndexBytes;
+                            }
+                            return currentIndexBytes;
                         }
                     });
-            
+
             _signalTransport = signalTransport;
             var address = IPAddress.Parse(listenUri.Host);
             
@@ -98,29 +111,48 @@ namespace Avalonia.DesignerSupport.Remote.HtmlTransport
                     }
                     else
                     {
-                        var socket = await req.AcceptWebSocket();
-                        SocketReceiveWorker(socket);
-                        lock (_lock)
+                        if (IsValidOrigin(req))
                         {
-                            _pendingSocket?.Dispose();
-                            _pendingSocket = socket;
+                            var socket = await req.AcceptWebSocket();
+                            SocketReceiveWorker(socket);
+                            lock (_lock)
+                            {
+                                _pendingSocket?.Dispose();
+                                _pendingSocket = socket;
+                            }
+                        }
+                        else
+                        {
+                            throw new Exception("Origin doesn't match Url");
                         }
                     }
                 }
             }
+        }
+        
+        bool IsValidOrigin(SimpleWebSocketHttpRequest request)
+        {
+            return request.Headers.TryGetValue("Origin", out var origin) &&
+                   (origin == _listenUri.OriginalString || origin.StartsWith("vscode-webview:"));
         }
 
         async void SocketReceiveWorker(SimpleWebSocket socket)
         {
             try
             {
+                if((await socket.ReceiveMessage().ConfigureAwait(false)).AsString() != _secretCookie.ToString())
+                {
+                    socket.Dispose();
+                    return;
+                }
+
                 while (true)
                 {
                     var msg = await socket.ReceiveMessage().ConfigureAwait(false);
                     if(msg != null && msg.IsText)
                     {
                         var message = ParseMessage(msg.AsString());
-                        if (message != null)
+                        if (message != null) 
                             _onMessage?.Invoke(this, message);
                     }
                 }
@@ -162,7 +194,7 @@ namespace Avalonia.DesignerSupport.Remote.HtmlTransport
                     if (sendNow != null && socket != null)
                     {
                         await socket.SendMessage(
-                            $"frame:{sendNow.SequenceId}:{sendNow.Width}:{sendNow.Height}:{sendNow.Stride}:{sendNow.DpiX}:{sendNow.DpiY}");
+                            FormattableString.Invariant($"frame:{sendNow.SequenceId}:{sendNow.Width}:{sendNow.Height}:{sendNow.Stride}:{sendNow.DpiX}:{sendNow.DpiY}"));
                         await socket.SendMessage(false, sendNow.Data);
                     }
 
@@ -177,6 +209,7 @@ namespace Avalonia.DesignerSupport.Remote.HtmlTransport
         
         public void Dispose()
         {
+            _disposed = true;
             _pendingSocket?.Dispose();
             _simpleServer.Dispose();
         }
@@ -320,15 +353,13 @@ namespace Avalonia.DesignerSupport.Remote.HtmlTransport
             ? null
             : modifiersText
                 .Split(',')
-                .Select(x => (InputProtocol.InputModifiers)Enum.Parse(
-                    typeof(InputProtocol.InputModifiers), x, true))
+                .Select(x => Enum.Parse<InputProtocol.InputModifiers>(x, true))
                 .ToArray();
 
         private static InputProtocol.MouseButton ParseMouseButton(string buttonText) =>
             string.IsNullOrWhiteSpace(buttonText)
             ? InputProtocol.MouseButton.None
-            : (InputProtocol.MouseButton)Enum.Parse(
-                typeof(InputProtocol.MouseButton), buttonText, true);
+            : Enum.Parse<InputProtocol.MouseButton>(buttonText, true);
 
         private static double ParseDouble(string text) =>
             double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);

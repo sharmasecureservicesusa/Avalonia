@@ -1,6 +1,7 @@
 ﻿using System;
 using System.IO;
 using Avalonia.Input;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Native.Interop;
 
@@ -8,7 +9,7 @@ namespace Avalonia.Native
 {
     class AvaloniaNativeCursor : ICursorImpl, IDisposable
     {
-        public IAvnCursor Cursor { get; private set; }
+        public IAvnCursor? Cursor { get; private set; }
         public IntPtr Handle => IntPtr.Zero;
 
         public string HandleDescriptor => "<none>";
@@ -20,7 +21,7 @@ namespace Avalonia.Native
 
         public void Dispose()
         {
-            Cursor.Dispose();
+            Cursor?.Dispose();
             Cursor = null;
         }
     }
@@ -40,18 +41,24 @@ namespace Avalonia.Native
             return new AvaloniaNativeCursor( cursor );
         }
 
-        public unsafe ICursorImpl CreateCursor(IBitmapImpl cursor, PixelPoint hotSpot)
+        public unsafe ICursorImpl CreateCursor(Bitmap cursor, PixelPoint hotSpot)
         {
             using(var ms = new MemoryStream())
             {
-                cursor.Save(ms);
+                cursor.Save(ms, PngBitmapEncoderOptions.Default);
 
                 var imageData = ms.ToArray();
+
+                // Points are DIPs on macOS, so the cursor takes the bitmap's DPI into account: a 64x64 bitmap
+                // at 192 DPI shows as a 32x32 cursor that is sharp on Retina displays.
+                var size = cursor.Size;
+                var hotSpotPoint = hotSpot.ToPointWithDpi(cursor.Dpi);
 
                 fixed(void* ptr = imageData)
                 {
                     var avnCursor = _native.CreateCustomCursor(ptr, new IntPtr(imageData.Length),
-                        new AvnPixelSize { Width = hotSpot.X, Height = hotSpot.Y });
+                        new AvnSize { Width = size.Width, Height = size.Height },
+                        new AvnPoint { X = hotSpotPoint.X, Y = hotSpotPoint.Y });
 
                     return new AvaloniaNativeCursor(avnCursor);
                 }

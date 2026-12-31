@@ -1,18 +1,21 @@
 ﻿using Avalonia.Media;
+using Avalonia.Media.Immutable;
+using Avalonia.Metadata;
 
 namespace Avalonia.Controls
 {
     /// <summary>
     /// Viewbox is used to scale single child to fit in the available space.
     /// </summary>
-    /// <seealso cref="Avalonia.Controls.Decorator" />
-    public class Viewbox : Decorator
+    public class Viewbox : Control
     {
+        private readonly ViewboxContainer _containerVisual;
+
         /// <summary>
         /// Defines the <see cref="Stretch"/> property.
         /// </summary>
         public static readonly StyledProperty<Stretch> StretchProperty =
-            AvaloniaProperty.Register<Image, Stretch>(nameof(Stretch), Stretch.Uniform);
+            AvaloniaProperty.Register<Viewbox, Stretch>(nameof(Stretch), Stretch.Uniform);
 
         /// <summary>
         /// Defines the <see cref="StretchDirection"/> property.
@@ -20,10 +23,30 @@ namespace Avalonia.Controls
         public static readonly StyledProperty<StretchDirection> StretchDirectionProperty =
             AvaloniaProperty.Register<Viewbox, StretchDirection>(nameof(StretchDirection), StretchDirection.Both);
 
+        /// <summary>
+        /// Defines the <see cref="Child"/> property
+        /// </summary>
+        public static readonly StyledProperty<Control?> ChildProperty =
+            Decorator.ChildProperty.AddOwner<Viewbox>();
+
         static Viewbox()
         {
             ClipToBoundsProperty.OverrideDefaultValue<Viewbox>(true);
+            UseLayoutRoundingProperty.OverrideDefaultValue<Viewbox>(true);
             AffectsMeasure<Viewbox>(StretchProperty, StretchDirectionProperty);
+        }
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="Viewbox"/> class.
+        /// </summary>
+        public Viewbox()
+        {
+            // The Child control is hosted inside a ViewboxContainer control so that the transform
+            // can be applied independently of the Viewbox and Child transforms.
+            _containerVisual = new ViewboxContainer();
+            _containerVisual.RenderTransformOrigin = RelativePoint.TopLeft;
+            ((ISetLogicalParent)_containerVisual).SetParent(this);
+            VisualChildren.Add(_containerVisual);
         }
 
         /// <summary>
@@ -45,51 +68,117 @@ namespace Avalonia.Controls
             set => SetValue(StretchDirectionProperty, value);
         }
 
-        protected override Size MeasureOverride(Size availableSize)
+        /// <summary>
+        /// Gets or sets the child of the Viewbox
+        /// </summary>
+        [Content]
+        public Control? Child
         {
-            var child = Child;
-
-            if (child != null)
-            {
-                child.Measure(Size.Infinity);
-
-                var childSize = child.DesiredSize;
-
-                var size = Stretch.CalculateSize(availableSize, childSize, StretchDirection);
-
-                return size.Constrain(availableSize);
-            }
-
-            return new Size();
+            get => GetValue(ChildProperty);
+            set => SetValue(ChildProperty, value);
         }
 
-        protected override Size ArrangeOverride(Size finalSize)
+        /// <summary>
+        /// Gets or sets the transform applied to the container visual that
+        /// hosts the child of the Viewbox
+        /// </summary>
+        internal ITransform? InternalTransform
         {
-            var child = Child;
+            get => _containerVisual.RenderTransform;
+            set => _containerVisual.RenderTransform = value;
+        }
 
-            if (child != null)
+        /// <inheritdoc />
+        protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+        {
+            base.OnPropertyChanged(change);
+
+            if (change.Property == ChildProperty)
             {
-                var childSize = child.DesiredSize;
-                var scale = Stretch.CalculateScaling(finalSize, childSize, StretchDirection);
+                var (oldChild, newChild) = change.GetOldAndNewValue<Control?>();
 
-                // TODO: Viewbox should have another decorator as a child so we won't affect other render transforms.
-                var scaleTransform = child.RenderTransform as ScaleTransform;
-
-                if (scaleTransform == null)
+                if (oldChild is not null)
                 {
-                    child.RenderTransform = scaleTransform = new ScaleTransform(scale.X, scale.Y);
-                    child.RenderTransformOrigin = RelativePoint.TopLeft;
+                    ((ISetLogicalParent)oldChild).SetParent(null);
+                    LogicalChildren.Remove(oldChild);
                 }
 
-                scaleTransform.ScaleX = scale.X;
-                scaleTransform.ScaleY = scale.Y;
+                _containerVisual.Child = newChild;
 
-                child.Arrange(new Rect(childSize));
+                if (newChild is not null)
+                {
+                    ((ISetLogicalParent)newChild).SetParent(this);
+                    LogicalChildren.Add(newChild);
+                }
 
-                return childSize * scale;
+                InvalidateMeasure();
             }
+            else if (change.Property == TemplatedParentProperty)
+            {
+                // Update _containerVisual.TemplateParent, otherwise its descendants aren't reachable
+                // during the template's teardown and incorrectly stay attached to the visual tree.
+                if (change.NewValue is AvaloniaObject templatedParent)
+                {
+                    _containerVisual.TemplatedParent = templatedParent;
+                }
+            }
+        }
 
-            return new Size();
+        /// <inheritdoc />
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            var child = _containerVisual;
+
+            child.Measure(Size.Infinity);
+
+            var childSize = child.DesiredSize;
+
+            var size = Stretch.CalculateSize(availableSize, childSize, StretchDirection);
+
+            return size;
+        }
+
+        /// <inheritdoc />
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            var child = _containerVisual;
+
+            var childSize = child.DesiredSize;
+            var scale = Stretch.CalculateScaling(finalSize, childSize, StretchDirection);
+
+            InternalTransform = new ImmutableTransform(Matrix.CreateScale(scale.X, scale.Y));
+
+            child.Arrange(new Rect(childSize));
+
+            return childSize * scale;
+        }
+
+        /// <summary>
+        /// A simple container control which hosts its child as a visual but not logical child.
+        /// </summary>
+        private class ViewboxContainer : Control
+        {
+            private Control? _child;
+
+            public Control? Child
+            {
+                get => _child;
+                set
+                {
+                    if (_child != value)
+                    {
+                        if (_child is not null)
+                            VisualChildren.Remove(_child);
+
+                        _child = value;
+
+                        if (_child is not null)
+                            VisualChildren.Add(_child);
+
+                        InvalidateMeasure();
+                    }
+                }
+            }
         }
     }
 }

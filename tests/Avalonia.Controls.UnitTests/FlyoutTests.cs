@@ -3,11 +3,15 @@ using System.ComponentModel;
 using System.Linq;
 
 using Avalonia.Controls.Primitives;
+using Avalonia.Data;
 using Avalonia.Input;
+using Avalonia.Input.Raw;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Rendering;
+using Avalonia.Rendering.Composition;
+using Avalonia.Threading;
 using Avalonia.UnitTests;
 using Avalonia.VisualTree;
 
@@ -17,8 +21,10 @@ using Xunit;
 
 namespace Avalonia.Controls.UnitTests
 {
-    public class FlyoutTests
+    public class FlyoutTests : ScopedTestBase
     {
+        protected bool UseOverlayPopups { get; set; }
+
         [Fact]
         public void Opening_Raises_Single_Opening_Event()
         {
@@ -182,6 +188,7 @@ namespace Avalonia.Controls.UnitTests
 
                 var e = CreatePointerPressedEventArgs(window, new Point(90, 90));
                 var overlay = LightDismissOverlayLayer.GetLightDismissOverlayLayer(window);
+                Assert.NotNull(overlay);
                 overlay.RaiseEvent(e);
 
                 Assert.Equal(1, tracker);
@@ -215,9 +222,96 @@ namespace Avalonia.Controls.UnitTests
 
                 var e = CreatePointerPressedEventArgs(window, new Point(90, 90));
                 var overlay = LightDismissOverlayLayer.GetLightDismissOverlayLayer(window);
+                Assert.NotNull(overlay);
                 overlay.RaiseEvent(e);
 
                 Assert.False(f.IsOpen);
+            }
+        }
+
+        [Fact]
+        public void Light_Dismiss_No_Event_Pass_Through_To_Button()
+        {
+            using (CreateServicesWithFocus())
+            {
+                var window = PreparedWindow();
+                window.Width = 100;
+                window.Height = 100;
+
+                bool buttonClicked = false;
+                var button = new Button()
+                {
+                    ClickMode = ClickMode.Press
+                };
+                button.Click += (s, e) =>
+                {
+                    buttonClicked = true;
+                };
+                window.Content = button;
+
+                window.Show();
+
+                var f = new Flyout();
+                f.OverlayDismissEventPassThrough = false;  // Focus of test
+                f.Content = new Border { Width = 10, Height = 10 };
+                f.ShowAt(window);
+
+                var hitTester = new Mock<IHitTester>();
+                window.HitTesterOverride = hitTester.Object;
+                hitTester.Setup(x =>
+                    x.HitTestFirst(new Point(90, 90), (Visual)window.VisualRoot!, It.IsAny<Func<Visual, bool>>()))
+                    .Returns(button);
+
+                var e = CreatePointerPressedEventArgs(window, new Point(90, 90));
+                var overlay = LightDismissOverlayLayer.GetLightDismissOverlayLayer(window);
+                Assert.NotNull(overlay);
+                overlay.RaiseEvent(e);
+
+                Assert.False(f.IsOpen);
+                Assert.False(buttonClicked);  // Button is NOT clicked
+            }
+        }
+
+        [Fact]
+        public void Light_Dismiss_Event_Pass_Through_To_Button()
+        {
+            using (CreateServicesWithFocus())
+            {
+                var window = PreparedWindow();
+                window.Width = 100;
+                window.Height = 100;
+
+                bool buttonClicked = false;
+                var button = new Button()
+                {
+                    ClickMode = ClickMode.Press
+                };
+                button.Click += (s, e) =>
+                {
+                    buttonClicked = true;
+                };
+                window.Content = button;
+
+                window.Show();
+
+                var f = new Flyout();
+                f.OverlayDismissEventPassThrough = true;  // Focus of test
+                f.Content = new Border { Width = 10, Height = 10 };
+                f.ShowAt(window);
+
+                var hitTester = new Mock<IHitTester>();
+                window.HitTesterOverride = hitTester.Object;
+                hitTester.Setup(x =>
+                    x.HitTestFirst(new Point(90, 90), (Visual)window.VisualRoot!, It.IsAny<Func<Visual, bool>>()))
+                    .Returns(button);
+
+                var e = CreatePointerPressedEventArgs(window, new Point(90, 90));
+                var overlay = LightDismissOverlayLayer.GetLightDismissOverlayLayer(window);
+                Assert.NotNull(overlay);
+                overlay.RaiseEvent(e);
+
+                Assert.False(f.IsOpen);
+                Assert.True(buttonClicked);  // Button is clicked
             }
         }
 
@@ -288,10 +382,10 @@ namespace Avalonia.Controls.UnitTests
                 window.Show();
 
                 button.Focus();
-                Assert.True(FocusManager.Instance?.Current == button);
+                Assert.Same(button, window.FocusManager!.GetFocusedElement());
                 button.Flyout.ShowAt(button);
                 Assert.False(button.IsFocused);
-                Assert.True(FocusManager.Instance?.Current == flyoutTextBox);
+                Assert.Same(flyoutTextBox, window.FocusManager!.GetFocusedElement());
             }
         }
 
@@ -322,10 +416,10 @@ namespace Avalonia.Controls.UnitTests
                 window.Content = button;
                 window.Show();
 
-                FocusManager.Instance?.Focus(button);
-                Assert.True(FocusManager.Instance?.Current == button);
+                button.Focus();
+                Assert.Same(button, window.FocusManager?.GetFocusedElement());
                 button.Flyout.ShowAt(button);
-                Assert.True(FocusManager.Instance?.Current == button);
+                Assert.Same(button, window.FocusManager?.GetFocusedElement());
             }
         }
 
@@ -368,7 +462,7 @@ namespace Avalonia.Controls.UnitTests
                     ContextFlyout = flyout
                 };
                 var contextRequestedCount = 0;
-                target.AddHandler(Control.ContextRequestedEvent, (s, a) => contextRequestedCount++, Interactivity.RoutingStrategies.Tunnel);
+                target.AddHandler(InputElement.ContextRequestedEvent, (s, a) => contextRequestedCount++, Interactivity.RoutingStrategies.Tunnel);
 
                 var window = PreparedWindow(target);
                 window.Show();
@@ -433,6 +527,210 @@ namespace Avalonia.Controls.UnitTests
         }
 
         [Fact]
+        public void Flyout_With_Pointer_Placement_Keeps_Position_On_Resize()
+        {
+            using (CreateServicesWithFocus())
+            {
+                var flyoutContent = new Button()
+                {
+                    Width = 100,
+                    Height = 20
+                };
+                var flyout = new Flyout()
+                {
+                    Content = flyoutContent
+                };
+                var target = new Border
+                {
+                    Width = 200,
+                    Height = 200,
+                    ContextFlyout = flyout
+                };
+
+                var window = PreparedWindow(target);
+                window.Show();
+
+                var mouseHelper = new MouseTestHelper();
+                mouseHelper.Click(target, MouseButton.Right);
+
+                var host = (flyout.Popup.Host as ContentControl);
+                var platformImpl = (host?.PresentationSource as PresentationSource)?.PlatformImpl as IWindowBaseImpl;
+                Assert.True(flyout.IsOpen);
+                Assert.Equal(platformImpl?.Position, new PixelPoint());
+
+                var mouse = new MouseDevice();
+
+                window.PlatformImpl?.Input!(new RawPointerEventArgs(
+                    mouse, 0, window.InputRoot, RawPointerEventType.Move, new Point(120, 50),
+                    RawInputModifiers.LeftMouseButton));
+
+                host?.Height = 40;
+                host?.InvalidateMeasure();
+                host?.Measure(Size.Infinity);
+                host?.Arrange(new Rect(default, host?.DesiredSize ?? default));
+
+                Assert.Equal(platformImpl?.Position, new PixelPoint());
+            }
+        }
+
+        [Fact]
+        public void Flyout_With_Pointer_Placement_Resizes_When_Content_Grows()
+        {
+            using (CreateServicesWithFocus())
+            {
+                var flyoutContent = new Button { Width = 100, Height = 20 };
+                var flyout = new Flyout { Content = flyoutContent };
+                var target = new Border { Width = 200, Height = 200, ContextFlyout = flyout };
+
+                var window = PreparedWindow(target);
+                window.Show();
+
+                new MouseTestHelper().Click(target, MouseButton.Right);
+
+                Assert.True(flyout.IsOpen);
+                var host = Assert.IsAssignableFrom<Control>(flyout.Popup.Host);
+
+                flyoutContent.Height = 80;
+                host.UpdateLayout();
+
+                Assert.True(host.DesiredSize.Height >= 80);
+                Assert.Equal(host.DesiredSize, host.Bounds.Size);
+            }
+        }
+
+        [Fact]
+        public void Flyout_With_Pointer_Placement_Keeps_Position_When_Content_Grows_After_Pointer_Moves()
+        {
+            using (CreateServicesWithFocus())
+            {
+                var flyoutContent = new Button { Width = 100, Height = 20 };
+                var flyout = new Flyout { Content = flyoutContent };
+                var target = new Border { Width = 200, Height = 200, ContextFlyout = flyout };
+
+                var window = PreparedWindow(target);
+                window.Show();
+
+                var mouse = new MouseDevice();
+                MovePointer(window, mouse, new Point(30, 40));
+                new MouseTestHelper().Click(target, MouseButton.Right);
+                Dispatcher.UIThread.RunJobs(DispatcherPriority.AfterRender, TestContext.Current.CancellationToken);
+
+                Assert.True(flyout.IsOpen);
+                var host = Assert.IsAssignableFrom<Control>(flyout.Popup.Host);
+                Assert.Equal(new Point(30, 40), GetPopupPosition(host));
+
+                MovePointer(window, mouse, new Point(120, 50));
+                flyoutContent.Height = 80;
+                host.UpdateLayout();
+                Dispatcher.UIThread.RunJobs(DispatcherPriority.AfterRender, TestContext.Current.CancellationToken);
+
+                Assert.Equal(new Point(30, 40), GetPopupPosition(host));
+                Assert.Equal(host.DesiredSize, host.Bounds.Size);
+            }
+        }
+
+        [Fact]
+        public void Flyout_With_Pointer_Placement_Keeps_Anchor_When_Offset_Changes_After_Pointer_Moves()
+        {
+            using (CreateServicesWithFocus())
+            {
+                var flyout = new Flyout { Content = new Button { Width = 100, Height = 20 } };
+                var target = new Border { Width = 200, Height = 200, ContextFlyout = flyout };
+
+                var window = PreparedWindow(target);
+                window.Show();
+
+                var mouse = new MouseDevice();
+                MovePointer(window, mouse, new Point(30, 40));
+                new MouseTestHelper().Click(target, MouseButton.Right);
+                Dispatcher.UIThread.RunJobs(DispatcherPriority.AfterRender, TestContext.Current.CancellationToken);
+
+                Assert.True(flyout.IsOpen);
+                var host = Assert.IsAssignableFrom<Control>(flyout.Popup.Host);
+
+                MovePointer(window, mouse, new Point(120, 50));
+                flyout.Popup.HorizontalOffset = 5;
+                Dispatcher.UIThread.RunJobs(DispatcherPriority.AfterRender, TestContext.Current.CancellationToken);
+
+                Assert.Equal(new Point(35, 40), GetPopupPosition(host));
+            }
+        }
+
+        [Fact]
+        public void Flyout_With_Pointer_Placement_Opens_At_New_Pointer_After_Reopen()
+        {
+            using (CreateServicesWithFocus())
+            {
+                var flyout = new Flyout { Content = new Button { Width = 100, Height = 20 } };
+                var target = new Border { Width = 200, Height = 200, ContextFlyout = flyout };
+
+                var window = PreparedWindow(target);
+                window.Show();
+
+                var mouse = new MouseDevice();
+                MovePointer(window, mouse, new Point(30, 40));
+                new MouseTestHelper().Click(target, MouseButton.Right);
+                Dispatcher.UIThread.RunJobs(DispatcherPriority.AfterRender, TestContext.Current.CancellationToken);
+
+                Assert.True(flyout.IsOpen);
+                Assert.Equal(new Point(30, 40), GetPopupPosition(Assert.IsAssignableFrom<Control>(flyout.Popup.Host)));
+
+                flyout.Hide();
+                Dispatcher.UIThread.RunJobs(DispatcherPriority.AfterRender, TestContext.Current.CancellationToken);
+                Assert.False(flyout.IsOpen);
+
+                MovePointer(window, mouse, new Point(120, 50));
+                new MouseTestHelper().Click(target, MouseButton.Right);
+                Dispatcher.UIThread.RunJobs(DispatcherPriority.AfterRender, TestContext.Current.CancellationToken);
+
+                Assert.True(flyout.IsOpen);
+                Assert.Equal(new Point(120, 50), GetPopupPosition(Assert.IsAssignableFrom<Control>(flyout.Popup.Host)));
+            }
+        }
+
+        [Fact]
+        public void Should_Reset_Popup_Parent_On_Target_Detached()
+        {
+            using (CreateServicesWithFocus())
+            {
+                var userControl = new UserControl();
+                var window = PreparedWindow(userControl);
+                window.Show();
+
+                var flyout = new TestFlyout();
+                flyout.ShowAt(userControl);
+
+                var popup = Assert.IsType<Popup>(flyout.Popup);
+                Assert.NotNull(popup.Parent);
+
+                window.Content = null;
+                Assert.Null(popup.Parent);
+            }
+        }
+
+        [Fact]
+        public void Should_Reset_Popup_Parent_On_Target_Attach_Following_Detach()
+        {
+            using (CreateServicesWithFocus())
+            {
+                var userControl = new UserControl();
+                var window = PreparedWindow(userControl);
+                window.Show();
+
+                var flyout = new TestFlyout();
+                flyout.ShowAt(userControl);
+
+                var popup = Assert.IsType<Popup>(flyout.Popup);
+                Assert.NotNull(popup.Parent);
+
+                flyout.Hide();
+
+                flyout.ShowAt(userControl);
+                Assert.NotNull(popup.Parent);
+            }
+        }
+
+        [Fact]
         public void ContextFlyout_Can_Be_Set_In_Styles()
         {
             using (CreateServicesWithFocus())
@@ -457,8 +755,8 @@ namespace Avalonia.Controls.UnitTests
 </Window>";
 
                 var window = (Window)AvaloniaRuntimeXamlLoader.Load(xaml);
-                var target1 = window.Find<TextBlock>("target1");
-                var target2 = window.Find<TextBlock>("target2");
+                var target1 = window.Get<TextBlock>("target1");
+                var target2 = window.Get<TextBlock>("target2");
                 var mouse = new MouseTestHelper();
 
                 Assert.NotNull(target1.ContextFlyout);
@@ -503,41 +801,243 @@ namespace Avalonia.Controls.UnitTests
                 window.Content = button;
                 window.Show();
 
-                (button.Flyout as Flyout).FlyoutPresenterClasses.Add("TestClass");
+                ((Flyout)button.Flyout).FlyoutPresenterClasses.Add("TestClass");
 
                 button.Flyout.ShowAt(button);
 
                 var presenter = flyoutPanel.GetVisualAncestors().OfType<FlyoutPresenter>().FirstOrDefault();
                 Assert.NotNull(presenter);
-                Assert.True((presenter.Background as ISolidColorBrush).Color == Colors.Red);
+                Assert.Equal(Colors.Red, (presenter.Background as ISolidColorBrush)?.Color);
+            }
+        }
+
+        [Fact]
+        public void IsOpen_SetFalse_Closes_Flyout()
+        {
+            using (CreateServicesWithFocus())
+            {
+                var window = PreparedWindow();
+                window.Show();
+
+                var flyout = new TestFlyout();
+                bool closedFired = false;
+                flyout.Closed += (s, e) => closedFired = true;
+
+                flyout.ShowAt(window);
+                Assert.True(flyout.IsOpen);
+
+                flyout.IsOpen = false;
+
+                Assert.False(flyout.IsOpen);
+                Assert.False(flyout.Popup.IsOpen);
+                Assert.True(closedFired);
+            }
+        }
+
+        [Fact]
+        public void IsOpen_SetTrue_Reopens_At_Last_Target()
+        {
+            using (CreateServicesWithFocus())
+            {
+                var window = PreparedWindow();
+                window.Show();
+
+                var flyout = new TestFlyout();
+                flyout.ShowAt(window);
+                Assert.True(flyout.IsOpen);
+
+                flyout.Hide();
+                Assert.False(flyout.IsOpen);
+
+                flyout.IsOpen = true;
+
+                Assert.True(flyout.IsOpen);
+                Assert.True(flyout.Popup.IsOpen);
+                Assert.Equal(window, flyout.Popup.PlacementTarget);
+            }
+        }
+
+        [Fact]
+        public void IsOpen_SetTrue_Without_Previous_Target_Reverts_To_False()
+        {
+            using (CreateServicesWithFocus())
+            {
+                var window = PreparedWindow();
+                window.Show();
+
+                var flyout = new TestFlyout();
+
+                flyout.IsOpen = true;
+
+                Assert.False(flyout.IsOpen);
+                Assert.False(flyout.Popup.IsOpen);
+            }
+        }
+
+        [Fact]
+        public void IsOpen_SetTrue_Opens_At_Button_Flyout_Owner()
+        {
+            using (CreateServicesWithFocus())
+            {
+                var button = new Button();
+                var window = PreparedWindow(button);
+                window.Show();
+
+                var flyout = new TestFlyout();
+                button.Flyout = flyout;
+
+                flyout.IsOpen = true;
+
+                Assert.True(flyout.IsOpen);
+                Assert.True(flyout.Popup.IsOpen);
+                Assert.Equal(button, flyout.Popup.PlacementTarget);
+            }
+        }
+
+        [Fact]
+        public void IsOpen_Button_Flyout_Removed_Clears_Target()
+        {
+            using (CreateServicesWithFocus())
+            {
+                var button = new Button();
+                var window = PreparedWindow(button);
+                window.Show();
+
+                var flyout = new TestFlyout();
+                button.Flyout = flyout;
+
+                button.Flyout = null;
+
+                flyout.IsOpen = true;
+
+                Assert.False(flyout.IsOpen);
+            }
+        }
+
+        [Fact]
+        public void IsOpen_TwoWay_Binding_Syncs_With_Source()
+        {
+            using (CreateServicesWithFocus())
+            {
+                var window = PreparedWindow();
+                window.Show();
+
+                var viewModel = new FlyoutViewModel();
+                var flyout = new TestFlyout();
+                flyout.Bind(FlyoutBase.IsOpenProperty, new Binding(nameof(FlyoutViewModel.IsOpen))
+                {
+                    Source = viewModel,
+                    Mode = BindingMode.TwoWay
+                });
+
+                Assert.False(viewModel.IsOpen);
+
+                flyout.ShowAt(window);
+                Assert.True(viewModel.IsOpen);
+
+                flyout.Hide();
+                Assert.False(viewModel.IsOpen);
+            }
+        }
+
+        [Fact]
+        public void IsOpen_SetFalse_Cancelled_Closing_Reverts_To_True()
+        {
+            using (CreateServicesWithFocus())
+            {
+                var window = PreparedWindow();
+                window.Show();
+
+                var flyout = new TestFlyout();
+                flyout.Closing += (s, e) => e.Cancel = true;
+
+                flyout.ShowAt(window);
+                Assert.True(flyout.IsOpen);
+
+                flyout.IsOpen = false;
+
+                Assert.True(flyout.IsOpen);
+                Assert.True(flyout.Popup.IsOpen);
+            }
+        }
+
+        [Fact]
+        public void IsOpen_SetTrue_After_Target_Detached_Reverts_To_False()
+        {
+            using (CreateServicesWithFocus())
+            {
+                var target = new Button();
+                var window = PreparedWindow(target);
+                window.Show();
+
+                var flyout = new TestFlyout();
+                flyout.ShowAt(target);
+                Assert.True(flyout.IsOpen);
+
+                // Detach the target from the visual tree
+                window.Content = null;
+                Assert.False(flyout.IsOpen);
+
+                flyout.IsOpen = true;
+
+                Assert.False(flyout.IsOpen);
+            }
+        }
+
+        [Fact]
+        public void IsOpen_SetTrue_Cancelled_Opening_Reverts_To_False()
+        {
+            using (CreateServicesWithFocus())
+            {
+                var window = PreparedWindow();
+                window.Show();
+
+                var flyout = new TestFlyout();
+                flyout.ShowAt(window);
+                flyout.Hide();
+
+                flyout.Opening += (s, e) =>
+                {
+                    if (e is CancelEventArgs cancelArgs)
+                        cancelArgs.Cancel = true;
+                };
+
+                flyout.IsOpen = true;
+
+                Assert.False(flyout.IsOpen);
             }
         }
 
         private IDisposable CreateServicesWithFocus()
         {
-            return UnitTestApplication.Start(TestServices.StyledWindow.With(windowingPlatform:
+            return UnitTestApplication.Start(TestServices.FocusableWindow.With(windowingPlatform:
                 new MockWindowingPlatform(null,
-                    x =>
-                    {
-                        return MockWindowingPlatform.CreatePopupMock(x).Object;
-                    }),
-                    focusManager: new FocusManager(),
+                    x => UseOverlayPopups ? null : MockWindowingPlatform.CreatePopupMock(x).Object),
                     keyboardDevice: () => new KeyboardDevice()));
         }
 
-        private Window PreparedWindow(object content = null)
+        private static Window PreparedWindow(object? content = null)
         {
-            var renderer = new Mock<IRenderer>();
-            var platform = AvaloniaLocator.Current.GetService<IWindowingPlatform>();
+            var platform = AvaloniaLocator.Current.GetRequiredService<IWindowingPlatform>();
             var windowImpl = Mock.Get(platform.CreateWindow());
-            windowImpl.Setup(x => x.CreateRenderer(It.IsAny<IRenderRoot>())).Returns(renderer.Object);
+            windowImpl.Setup(x => x.Compositor).Returns(RendererMocks.CreateDummyCompositor());
 
             var w = new Window(windowImpl.Object) { Content = content };
             w.ApplyTemplate();
             return w;
         }
 
-        private PointerPressedEventArgs CreatePointerPressedEventArgs(Window source, Point p)
+        private static void MovePointer(Window window, MouseDevice mouse, Point position)
+        {
+            window.PlatformImpl?.Input!(new RawPointerEventArgs(
+                mouse, 0, window.InputRoot, RawPointerEventType.Move, position, RawInputModifiers.None));
+        }
+
+        private static Point GetPopupPosition(Control host) => host is PopupRoot popupRoot
+            ? popupRoot.PlatformImpl!.Position.ToPoint(1)
+            : new Point(Canvas.GetLeft(host), Canvas.GetTop(host));
+
+        private static PointerPressedEventArgs CreatePointerPressedEventArgs(Window source, Point p)
         {
             var pointer = new Pointer(Pointer.GetNextFreeId(), PointerType.Mouse, true);
             return new PointerPressedEventArgs(
@@ -549,5 +1049,36 @@ namespace Avalonia.Controls.UnitTests
                 new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonPressed),
                 KeyModifiers.None);
         }
+
+        public class TestFlyout : Flyout
+        {
+            public new Popup Popup => base.Popup;
+        }
+
+        private class FlyoutViewModel : INotifyPropertyChanged
+        {
+            private bool _isOpen;
+
+            public bool IsOpen
+            {
+                get => _isOpen;
+                set
+                {
+                    if (_isOpen != value)
+                    {
+                        _isOpen = value;
+                        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsOpen)));
+                    }
+                }
+            }
+
+            public event PropertyChangedEventHandler? PropertyChanged;
+        }
+    }
+
+    public class OverlayPopupFlyoutTests : FlyoutTests
+    {
+        public OverlayPopupFlyoutTests()
+            => UseOverlayPopups = true;
     }
 }

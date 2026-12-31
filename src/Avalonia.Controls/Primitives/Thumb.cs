@@ -1,4 +1,6 @@
 using System;
+using Avalonia.Automation.Peers;
+using Avalonia.Controls.Automation.Peers;
 using Avalonia.Controls.Metadata;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -26,32 +28,58 @@ namespace Avalonia.Controls.Primitives
             DragCompletedEvent.AddClassHandler<Thumb>((x, e) => x.OnDragCompleted(e), RoutingStrategies.Bubble);
         }
 
-        public event EventHandler<VectorEventArgs> DragStarted
+        public event EventHandler<VectorEventArgs>? DragStarted
         {
-            add { AddHandler(DragStartedEvent, value); }
-            remove { RemoveHandler(DragStartedEvent, value); }
+            add => AddHandler(DragStartedEvent, value);
+            remove => RemoveHandler(DragStartedEvent, value);
         }
 
-        public event EventHandler<VectorEventArgs> DragDelta
+        public event EventHandler<VectorEventArgs>? DragDelta
         {
-            add { AddHandler(DragDeltaEvent, value); }
-            remove { RemoveHandler(DragDeltaEvent, value); }
+            add => AddHandler(DragDeltaEvent, value);
+            remove => RemoveHandler(DragDeltaEvent, value);
         }
 
-        public event EventHandler<VectorEventArgs> DragCompleted
+        public event EventHandler<VectorEventArgs>? DragCompleted
         {
-            add { AddHandler(DragCompletedEvent, value); }
-            remove { RemoveHandler(DragCompletedEvent, value); }
+            add => AddHandler(DragCompletedEvent, value);
+            remove => RemoveHandler(DragCompletedEvent, value);
         }
 
+        internal void AdjustDrag(Vector v)
+        {
+            if (_lastPoint.HasValue)
+                _lastPoint = _lastPoint.Value + v;
+        }
+
+        protected override AutomationPeer OnCreateAutomationPeer() => new ThumbAutomationPeer(this);
+
+        /// <summary>
+        /// Invoked when an unhandled <see cref="DragStartedEvent"/> reaches an element in its 
+        /// route that is derived from this class. Implement this method to add class handling 
+        /// for this event.
+        /// </summary>
+        /// <param name="e">Data about the event.</param>
         protected virtual void OnDragStarted(VectorEventArgs e)
         {
         }
 
+        /// <summary>
+        /// Invoked when an unhandled <see cref="DragDeltaEvent"/> reaches an element in its 
+        /// route that is derived from this class. Implement this method to add class handling 
+        /// for this event.
+        /// </summary>
+        /// <param name="e">Data about the event.</param>
         protected virtual void OnDragDelta(VectorEventArgs e)
         {
         }
 
+        /// <summary>
+        /// Invoked when an unhandled <see cref="DragCompletedEvent"/> reaches an element in its 
+        /// route that is derived from this class. Implement this method to add class handling 
+        /// for this event.
+        /// </summary>
+        /// <param name="e">Data about the event.</param>
         protected virtual void OnDragCompleted(VectorEventArgs e)
         {
         }
@@ -102,6 +130,8 @@ namespace Avalonia.Controls.Primitives
             };
 
             PseudoClasses.Add(":pressed");
+
+            e.PreventGestureRecognition();
 
             RaiseEvent(ev);
         }

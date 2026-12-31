@@ -3,46 +3,12 @@ using System.Collections.Generic;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
-using Avalonia.Layout;
-using Avalonia.Rendering;
-using JetBrains.Annotations;
+using Avalonia.Metadata;
+using Avalonia.Platform.Surfaces;
+using Avalonia.Rendering.Composition;
 
 namespace Avalonia.Platform
 {
-    /// <summary>
-    /// Describes the reason for a <see cref="ITopLevelImpl.Resized"/> message.
-    /// </summary>
-    public enum PlatformResizeReason
-    {
-        /// <summary>
-        /// The resize reason is unknown or unspecified.
-        /// </summary>
-        Unspecified,
-
-        /// <summary>
-        /// The resize was due to the user resizing the window, for example by dragging the
-        /// window frame.
-        /// </summary>
-        User,
-
-        /// <summary>
-        /// The resize was initiated by the application, for example by setting one of the sizing-
-        /// related properties on <see cref="Window"/> such as <see cref="Layoutable.Width"/> or
-        /// <see cref="Layoutable.Height"/>.
-        /// </summary>
-        Application,
-
-        /// <summary>
-        /// The resize was initiated by the layout system.
-        /// </summary>
-        Layout,
-
-        /// <summary>
-        /// The resize was due to a change in DPI.
-        /// </summary>
-        DpiChange,
-    }
-
     /// <summary>
     /// Defines a platform-specific top-level window implementation.
     /// </summary>
@@ -50,17 +16,23 @@ namespace Avalonia.Platform
     /// This interface is the common interface to <see cref="IWindowImpl"/> and
     /// <see cref="IPopupImpl"/>.
     /// </remarks>
-    public interface ITopLevelImpl : IDisposable
+    [Unstable]
+    public interface ITopLevelImpl : IOptionalFeatureProvider, IDisposable
     {
+        /// <summary>
+        /// Gets the scaling factor for Window positioning and sizing.
+        /// </summary>
+        double DesktopScaling { get; }
+
+        /// <summary>
+        /// Get the platform handle.
+        /// </summary>
+        IPlatformHandle? Handle { get; }
+        
         /// <summary>
         /// Gets the client size of the toplevel.
         /// </summary>
         Size ClientSize { get; }
-
-        /// <summary>
-        /// Gets the total size of the toplevel, excluding shadows.
-        /// </summary>
-        Size? FrameSize { get; }
 
         /// <summary>
         /// Gets the scaling factor for the toplevel. This is used for rendering.
@@ -77,43 +49,68 @@ namespace Avalonia.Platform
         /// If you have some rendering platform that's tied to your particular windowing platform,
         /// just expose some toolkit-specific object (e. g. Func&lt;Gdk.Drawable&gt; in case of GTK#+Cairo)
         /// </remarks>
-        IEnumerable<object> Surfaces { get; }
+        IPlatformRenderSurface[] Surfaces { get; }
 
         /// <summary>
         /// Gets or sets a method called when the toplevel receives input.
         /// </summary>
-        Action<RawInputEventArgs> Input { get; set; }
+        Action<RawInputEventArgs>? Input { get; set; }
 
         /// <summary>
         /// Gets or sets a method called when the toplevel requires painting.
         /// </summary>
-        Action<Rect> Paint { get; set; }
+        /// <remarks>
+        /// Pass <c>null</c> for the default behavior.
+        /// </remarks>
+        Action<PaintOptions?>? Paint { get; set; }
+
+        /// <summary>
+        /// Options for a paint request from <see cref="Paint"/>.
+        /// </summary>
+        public record struct PaintOptions
+        {
+            /// <summary>
+            /// Runs a render pass (animations and layout) synchronously before the frame is rendered,
+            /// with dispatcher processing disabled.
+            /// </summary>
+            /// <remarks>
+            /// Use it when the platform needs an up-to-date frame right now (e. g. during an interactive resize)
+            /// and must not run dispatcher jobs from the paint callback.
+            /// </remarks>
+            public bool FlushRenderPass { get; init; }
+        }
 
         /// <summary>
         /// Gets or sets a method called when the toplevel is resized.
         /// </summary>
-        Action<Size, PlatformResizeReason> Resized { get; set; }
+        Action<Size, WindowResizeReason>? Resized { get; set; }
 
         /// <summary>
         /// Gets or sets a method called when the toplevel's scaling changes.
         /// </summary>
-        Action<double> ScalingChanged { get; set; }
+        Action<double>? ScalingChanged { get; set; }
 
         /// <summary>
         /// Gets or sets a method called when the toplevel's TransparencyLevel changes.
         /// </summary>
-        Action<WindowTransparencyLevel> TransparencyLevelChanged { get; set; }
+        Action<WindowTransparencyLevel>? TransparencyLevelChanged { get; set; }
 
         /// <summary>
-        /// Creates a new renderer for the toplevel.
+        /// Gets an opaque platform-specific object with extra information about the scene,
+        /// to be passed to the platform render target with each frame.
+        /// The object must be immutable; implementations must publish a new instance on change.
         /// </summary>
-        /// <param name="root">The toplevel.</param>
-        IRenderer CreateRenderer(IRenderRoot root);
+        object? PlatformSpecificSceneInfo => null;
 
         /// <summary>
-        /// Invalidates a rect on the toplevel.
+        /// Gets or sets a method called when <see cref="PlatformSpecificSceneInfo"/> changes.
         /// </summary>
-        void Invalidate(Rect rect);
+        Action<object?>? PlatformSpecificSceneInfoChanged { get => null; set { } }
+
+        /// <summary>
+        /// Gets the compositor that's compatible with the toplevel
+        /// </summary>
+        Compositor Compositor { get; }
 
         /// <summary>
         /// Sets the <see cref="IInputRoot"/> for the toplevel.
@@ -138,39 +135,39 @@ namespace Avalonia.Platform
         /// Sets the cursor associated with the toplevel.
         /// </summary>
         /// <param name="cursor">The cursor. Use null for default cursor</param>
-        void SetCursor(ICursorImpl cursor);
+        void SetCursor(ICursorImpl? cursor);
 
         /// <summary>
         /// Gets or sets a method called when the underlying implementation is destroyed.
         /// </summary>
-        Action Closed { get; set; }
+        Action? Closed { get; set; }
         
         /// <summary>
         /// Gets or sets a method called when the input focus is lost.
         /// </summary>
-        Action LostFocus { get; set; }
-
-        /// <summary>
-        /// Gets a mouse device associated with toplevel
-        /// </summary>
-        [CanBeNull]
-        IMouseDevice MouseDevice { get; }
-
-        IPopupImpl CreatePopup();
+        Action? LostFocus { get; set; }
+        
+        IPopupImpl? CreatePopup();
 
         /// <summary>
         /// Sets the <see cref="WindowTransparencyLevel"/> hint of the TopLevel.
         /// </summary>
-        void SetTransparencyLevelHint(WindowTransparencyLevel transparencyLevel);
+        void SetTransparencyLevelHint(IReadOnlyList<WindowTransparencyLevel> transparencyLevels);
 
         /// <summary>
         /// Gets the current <see cref="WindowTransparencyLevel"/> of the TopLevel.
         /// </summary>
         WindowTransparencyLevel TransparencyLevel { get; }
-
+        
         /// <summary>
         /// Gets the <see cref="AcrylicPlatformCompensationLevels"/> for the platform.        
         /// </summary>
         AcrylicPlatformCompensationLevels AcrylicCompensationLevels { get; }
+
+        /// <summary>
+        /// Sets the <see cref="PlatformThemeVariant"/> on the frame if it should be dark or light.
+        /// Also applies for the mobile status bar.
+        /// </summary>
+        void SetFrameThemeVariant(PlatformThemeVariant? themeVariant);
     }
 }

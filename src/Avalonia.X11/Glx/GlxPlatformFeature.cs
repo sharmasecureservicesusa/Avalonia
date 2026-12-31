@@ -2,41 +2,31 @@ using System;
 using System.Collections.Generic;
 using Avalonia.Logging;
 using Avalonia.OpenGL;
+using Avalonia.Platform;
 
 namespace Avalonia.X11.Glx
 {
-    class GlxPlatformOpenGlInterface : IPlatformOpenGlInterface
+    internal class GlxPlatformGraphics : IPlatformGraphics
     {
-        public GlxDisplay Display { get; private set; }
+        public GlxDisplay Display { get; }
         public bool CanCreateContexts => true;
         public bool CanShareContexts => true;
-        public IGlContext CreateContext() => Display.CreateContext();
-        public IGlContext CreateSharedContext() => Display.CreateContext(PrimaryContext);
-        public GlxContext DeferredContext { get; private set; }
-        public IGlContext PrimaryContext => DeferredContext;
+        public bool UsesSharedContext => false;
+        IPlatformGraphicsContext IPlatformGraphics.CreateContext() => Display.CreateContext();
 
-        public static bool TryInitialize(X11Info x11, IList<GlVersion> glProfiles)
+        public IPlatformGraphicsContext GetSharedContext() => throw new NotSupportedException();
+
+        public GlxPlatformGraphics(GlxDisplay display)
         {
-            var feature = TryCreate(x11, glProfiles);
-            if (feature != null)
-            {
-                AvaloniaLocator.CurrentMutable.Bind<IPlatformOpenGlInterface>().ToConstant(feature);
-                return true;
-            }
-
-            return false;
+            Display = display;
         }
-        
-        public static GlxPlatformOpenGlInterface TryCreate(X11Info x11, IList<GlVersion> glProfiles)
+
+        public static GlxPlatformGraphics? TryCreate(X11Info x11, IList<GlVersion> glProfiles)
         {
             try
             {
                 var disp = new GlxDisplay(x11, glProfiles);
-                return new GlxPlatformOpenGlInterface
-                {
-                    Display = disp,
-                    DeferredContext = disp.DeferredContext
-                };
+                return new GlxPlatformGraphics(disp);
             }
             catch(Exception e)
             {

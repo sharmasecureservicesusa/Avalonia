@@ -1,6 +1,8 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using Avalonia.Media;
 using Avalonia.Platform;
+using Avalonia.Skia.Helpers;
 using SkiaSharp;
 
 namespace Avalonia.Skia
@@ -10,21 +12,11 @@ namespace Avalonia.Skia
     /// </summary>
     internal abstract class GeometryImpl : IGeometryImpl
     {
+        private readonly object _lock = new();
         private PathCache _pathCache;
-        private SKPathMeasure _pathMeasureCache;
+        private SKPathMeasure? _cachedPathMeasure;
 
-        private SKPathMeasure CachedPathMeasure
-        {
-            get
-            {
-                if (_pathMeasureCache is null)
-                {
-                    _pathMeasureCache = new SKPathMeasure(EffectivePath);
-                }
-
-                return _pathMeasureCache;
-            }
-        }
+        private SKPathMeasure CachedPathMeasure => _cachedPathMeasure ??= new SKPathMeasure(StrokePath!);
 
         /// <inheritdoc />
         public abstract Rect Bounds { get; }
@@ -34,62 +26,39 @@ namespace Avalonia.Skia
         {
             get
             {
-                if (EffectivePath is null)
+                if (StrokePath is null)
                     return 0;
 
-                return (double)CachedPathMeasure?.Length;
+                return CachedPathMeasure.Length;
             }
         }
 
-        public abstract SKPath EffectivePath { get; }
+        public abstract SKPath? StrokePath { get; }
+        public abstract SKPath? FillPath { get; }
+
+        [return: NotNullIfNotNull(nameof(path))]
+        protected static SKPath? CachePathBounds(SKPath? path)
+        {
+            // Flush SkiaSharp's pending path builder and initialize Skia's lazy bounds
+            // cache before rendering and hit testing share the path.
+            _ = path?.Bounds;
+            return path;
+        }
 
         /// <inheritdoc />
         public bool FillContains(Point point)
         {
-            return PathContainsCore(EffectivePath, point);
+            return PathContainsCore(FillPath, point);
         }
 
         /// <inheritdoc />
-        public bool StrokeContains(IPen pen, Point point)
+        public bool StrokeContains(IPen? pen, Point point)
         {
-            // Skia requires to compute stroke path to check for point containment.
-            // Due to that we are caching using stroke width.
-            // Usually this function is being called with same stroke width per path, so this saves a lot of Skia traffic.
-
-            var strokeWidth = (float)(pen?.Thickness ?? 0);
-
-            if (!_pathCache.HasCacheFor(strokeWidth))
+            lock (_lock)
             {
-                UpdatePathCache(strokeWidth);
-            }
+                _pathCache.UpdateIfNeeded(StrokePath, pen);
 
-            return PathContainsCore(_pathCache.CachedStrokePath, point);
-        }
-
-        /// <summary>
-        /// Update path cache for given stroke width.
-        /// </summary>
-        /// <param name="strokeWidth">Stroke width.</param>
-        private void UpdatePathCache(float strokeWidth)
-        {
-            var strokePath = new SKPath();
-
-            // For stroke widths close to 0 simply use empty path. Render bounds are cached from fill path.
-            if (Math.Abs(strokeWidth) < float.Epsilon)
-            {
-                _pathCache.Cache(strokePath, strokeWidth, Bounds);
-            }
-            else
-            {
-                using (var paint = new SKPaint())
-                {
-                    paint.IsStroke = true;
-                    paint.StrokeWidth = strokeWidth;
-
-                    paint.GetFillPath(EffectivePath, strokePath);
-
-                    _pathCache.Cache(strokePath, strokeWidth, strokePath.TightBounds.ToAvaloniaRect());
-                }
+                return PathContainsCore(_pathCache.ExpandedPath, point);
             }
         }
 
@@ -99,30 +68,44 @@ namespace Avalonia.Skia
         /// <param name="path">Path to check.</param>
         /// <param name="point">Point.</param>
         /// <returns>True, if point is contained in a path.</returns>
-        private static bool PathContainsCore(SKPath path, Point point)
+        private static bool PathContainsCore(SKPath? path, Point point)
         {
-            return path.Contains((float)point.X, (float)point.Y);
+            return path is not null && path.Contains((float)point.X, (float)point.Y);
         }
 
         /// <inheritdoc />
-        public IGeometryImpl Intersect(IGeometryImpl geometry)
+        public IGeometryImpl? Intersect(IGeometryImpl geometry)
         {
-            var result = EffectivePath.Op(((GeometryImpl)geometry).EffectivePath, SKPathOp.Intersect);
-
-            return result == null ? null : new StreamGeometryImpl(result);
+            var other = geometry as GeometryImpl;
+            if (other == null)
+                return null;
+            return CombinedGeometryImpl.TryCreate(GeometryCombineMode.Intersect, this, other);
         }
 
         /// <inheritdoc />
-        public Rect GetRenderBounds(IPen pen)
+        public Rect GetRenderBounds(IPen? pen)
         {
-            var strokeWidth = (float)(pen?.Thickness ?? 0);
-
-            if (!_pathCache.HasCacheFor(strokeWidth))
+            lock (_lock)
             {
-                UpdatePathCache(strokeWidth);
+                _pathCache.UpdateIfNeeded(StrokePath, pen);
+                var bounds = _pathCache.RenderBounds;
+                if (StrokePath != FillPath && FillPath != null)
+                    bounds = bounds.Union(FillPath.TightBounds.ToAvaloniaRect());
+                return bounds;
             }
+        }
 
-            return _pathCache.CachedGeometryRenderBounds;
+        public IGeometryImpl GetWidenedGeometry(IPen pen)
+        {
+            if (StrokePath is not null && SKPathHelper.CreateStrokedPath(StrokePath, pen) is { } path)
+            {
+                // The path returned to us by skia here does not have closed figures.
+                // Fix that by calling CreateClosedPath.
+                var closed = SKPathHelper.CreateClosedPath(path);
+                return new SimpleGeometryImpl(closed, closed);
+            }
+            
+            return new SimpleGeometryImpl(new SKPath(), null);
         }
 
         /// <inheritdoc />
@@ -134,7 +117,7 @@ namespace Avalonia.Skia
         /// <inheritdoc />
         public bool TryGetPointAtDistance(double distance, out Point point)
         {
-            if (EffectivePath is null)
+            if (StrokePath is null)
             {
                 point = new Point();
                 return false;
@@ -148,7 +131,7 @@ namespace Avalonia.Skia
         /// <inheritdoc />
         public bool TryGetPointAndTangentAtDistance(double distance, out Point point, out Point tangent)
         {
-            if (EffectivePath is null)
+            if (StrokePath is null)
             {
                 point = new Point();
                 tangent = new Point();
@@ -162,9 +145,9 @@ namespace Avalonia.Skia
         }
 
         public bool TryGetSegment(double startDistance, double stopDistance, bool startOnBeginFigure,
-            out IGeometryImpl segmentGeometry)
+            [NotNullWhen(true)] out IGeometryImpl? segmentGeometry)
         {
-            if (EffectivePath is null)
+            if (StrokePath is null)
             {
                 segmentGeometry = null;
                 return false;
@@ -178,75 +161,78 @@ namespace Avalonia.Skia
 
             if (res)
             {
-                segmentGeometry = new StreamGeometryImpl(_skPathSegment);
+                segmentGeometry = new SimpleGeometryImpl(_skPathSegment, null);
             }
 
             return res;
         }
 
-        /// <summary>
-        /// Invalidate all caches. Call after chaining path contents.
-        /// </summary>
-        protected void InvalidateCaches()
+        /// <inheritdoc />
+        public IntersectionResult GetFillIntersectionResult(IGeometryImpl geometry)
         {
-            _pathCache.Invalidate();
-        }
+            if (geometry is  not GeometryImpl other)
+                return IntersectionResult.Empty;
 
-        private struct PathCache
-        {
-            private float _cachedStrokeWidth;
+            return HitTestPath(FillPath, other.FillPath);
 
-            /// <summary>
-            /// Tolerance for two stroke widths to be deemed equal
-            /// </summary>
-            public const float Tolerance = float.Epsilon;
-
-            /// <summary>
-            /// Cached contour path.
-            /// </summary>
-            public SKPath CachedStrokePath { get; private set; }
-
-            /// <summary>
-            /// Cached geometry render bounds.
-            /// </summary>
-            public Rect CachedGeometryRenderBounds { get; private set; }
-
-            /// <summary>
-            /// Is cached valid for given stroke width.
-            /// </summary>
-            /// <param name="strokeWidth">Stroke width to check.</param>
-            /// <returns>True, if CachedStrokePath can be used for given stroke width.</returns>
-            public bool HasCacheFor(float strokeWidth)
+            static IntersectionResult HitTestPath(SKPath? path1, SKPath? path2)
             {
-                return CachedStrokePath != null && Math.Abs(_cachedStrokeWidth - strokeWidth) < Tolerance;
-            }
+                if (path1 == null || path2 == null)
+                    return IntersectionResult.Empty;
 
-            /// <summary>
-            /// Cache path for given stroke width. Takes ownership of a passed path.
-            /// </summary>
-            /// <param name="path">Path to cache.</param>
-            /// <param name="strokeWidth">Stroke width to cache.</param>
-            /// <param name="geometryRenderBounds">Render bounds to use.</param>
-            public void Cache(SKPath path, float strokeWidth, Rect geometryRenderBounds)
-            {
-                if (CachedStrokePath != path)
+                var region = new SKRegion(path1);
+                var otherRegion = new SKRegion(path2);
+
+                if (region.Intersects(otherRegion))
                 {
-                    CachedStrokePath?.Dispose();
+                    if (region.Contains(otherRegion))
+                        return IntersectionResult.FullyInside;
+
+                    if (otherRegion.Contains(region))
+                        return IntersectionResult.FullyContains;
+                    return IntersectionResult.Intersects;
                 }
 
-                CachedStrokePath = path;
-                CachedGeometryRenderBounds = geometryRenderBounds;
-                _cachedStrokeWidth = strokeWidth;
+                return IntersectionResult.Empty;
+            }
+        }
+
+        private struct PathCache : IDisposable
+        {
+            private int _penHash;
+            private SKPath? _path, _cachedFor;
+            private Rect? _renderBounds;
+            private static readonly SKPath s_emptyPath = new();
+
+            public Rect RenderBounds => _renderBounds ??= (_path ?? _cachedFor ?? s_emptyPath).TightBounds.ToAvaloniaRect();
+            public SKPath ExpandedPath => _path ?? s_emptyPath;
+
+            public void UpdateIfNeeded(SKPath? strokePath, IPen? pen)
+            {
+                if (PenHelper.GetHashCode(pen, includeBrush: false) is { } penHash &&
+                    penHash == _penHash &&
+                    strokePath == _cachedFor)
+                {
+                    // We are up to date
+                    return;
+                }
+
+                // Keep the previous cache valid if creating the new stroke throws.
+                var path = strokePath is not null && pen is not null
+                    ? SKPathHelper.CreateStrokedPath(strokePath, pen)
+                    : null;
+                var oldPath = _path;
+                _path = path;
+                _renderBounds = null;
+                _cachedFor = strokePath;
+                _penHash = penHash;
+                oldPath?.Dispose();
             }
 
-            /// <summary>
-            /// Invalidate cache state.
-            /// </summary>
-            public void Invalidate()
+            public void Dispose()
             {
-                CachedStrokePath?.Dispose();
-                CachedGeometryRenderBounds = Rect.Empty;
-                _cachedStrokeWidth = default(float);
+                _path?.Dispose();
+                _path = null;
             }
         }
     }

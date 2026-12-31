@@ -1,38 +1,20 @@
 using System;
+using System.Text;
 using System.Windows.Input;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Media.Imaging;
 using Avalonia.Metadata;
+using Avalonia.Threading;
 using Avalonia.Utilities;
 
 namespace Avalonia.Controls
 {
     public class NativeMenuItem : NativeMenuItemBase, INativeMenuItemExporterEventsImplBridge
     {
-        private string _header;
-        private KeyGesture _gesture;
-        private bool _isEnabled = true;
-        private ICommand _command;
-        private bool _isChecked = false;
-        private NativeMenuItemToggleType _toggleType;
-        private IBitmap _icon;
+        private readonly CanExecuteChangedSubscriber _canExecuteChangedSubscriber;
 
-        private NativeMenu _menu;
-
-        static NativeMenuItem()
-        {
-            MenuProperty.Changed.Subscribe(args =>
-            {
-                var item = (NativeMenuItem)args.Sender;
-                var value = args.NewValue.GetValueOrDefault();
-                if (value.Parent != null && value.Parent != item)
-                    throw new InvalidOperationException("NativeMenu already has a parent");
-                value.Parent = item;
-            });
-        }
-
-
-        class CanExecuteChangedSubscriber : IWeakSubscriber<EventArgs>
+        class CanExecuteChangedSubscriber : IWeakEventSubscriber<EventArgs>
         {
             private readonly NativeMenuItem _parent;
 
@@ -41,13 +23,11 @@ namespace Avalonia.Controls
                 _parent = parent;
             }
 
-            public void OnEvent(object sender, EventArgs e)
+            public void OnEvent(object? sender, WeakEvent ev, EventArgs e)
             {
                 _parent.CanExecuteChanged();
             }
         }
-
-        private readonly CanExecuteChangedSubscriber _canExecuteChangedSubscriber;
 
 
         public NativeMenuItem()
@@ -60,141 +40,157 @@ namespace Avalonia.Controls
             Header = header;
         }
 
-        public static readonly DirectProperty<NativeMenuItem, NativeMenu> MenuProperty =
-            AvaloniaProperty.RegisterDirect<NativeMenuItem, NativeMenu>(nameof(Menu), o => o.Menu, (o, v) => o.Menu = v);
+        public static readonly StyledProperty<NativeMenu?> MenuProperty =
+            AvaloniaProperty.Register<NativeMenuItem, NativeMenu?>(nameof(Menu), coerce: CoerceMenu);
 
         [Content]
-        public NativeMenu Menu
+        public NativeMenu? Menu
         {
-            get => _menu;
-            set
-            {
-                if (value.Parent != null && value.Parent != this)
-                    throw new InvalidOperationException("NativeMenu already has a parent");
-                SetAndRaise(MenuProperty, ref _menu, value);
-            }
+            get => GetValue(MenuProperty);
+            set => SetValue(MenuProperty, value);
         }
 
-        public static readonly DirectProperty<NativeMenuItem, IBitmap> IconProperty =
-            AvaloniaProperty.RegisterDirect<NativeMenuItem, IBitmap>(nameof(Icon), o => o.Icon, (o, v) => o.Icon = v);
-
-
-        public IBitmap Icon
+        private static NativeMenu? CoerceMenu(AvaloniaObject sender, NativeMenu? value)
         {
-            get => _icon;
-            set => SetAndRaise(IconProperty, ref _icon, value);
-        }  
-
-        public static readonly DirectProperty<NativeMenuItem, string> HeaderProperty =
-            AvaloniaProperty.RegisterDirect<NativeMenuItem, string>(nameof(Header), o => o.Header, (o, v) => o.Header = v);
-
-        public string Header
-        {
-            get => _header;
-            set => SetAndRaise(HeaderProperty, ref _header, value);
+            if (value != null && value.Parent != null && value.Parent != sender)
+                throw new InvalidOperationException("NativeMenu already has a parent");
+            return value;
         }
 
-        public static readonly DirectProperty<NativeMenuItem, KeyGesture> GestureProperty =
-            AvaloniaProperty.RegisterDirect<NativeMenuItem, KeyGesture>(nameof(Gesture), o => o.Gesture, (o, v) => o.Gesture = v);
+        /// <inheritdoc cref="MenuItem.IconProperty"/>
+        public static readonly StyledProperty<Bitmap?> IconProperty =
+            AvaloniaProperty.Register<NativeMenuItem, Bitmap?>(nameof(Icon));
 
-        public KeyGesture Gesture
+        /// <inheritdoc cref="MenuItem.Icon"/>
+        public Bitmap? Icon
         {
-            get => _gesture;
-            set => SetAndRaise(GestureProperty, ref _gesture, value);
+            get => GetValue(IconProperty);
+            set => SetValue(IconProperty, value);
         }
 
-        public static readonly DirectProperty<NativeMenuItem, bool> IsCheckedProperty =
-            AvaloniaProperty.RegisterDirect<NativeMenuItem, bool>(
-                nameof(IsChecked),
-                o => o.IsChecked,
-                (o, v) => o.IsChecked = v);
+        /// <inheritdoc cref="HeaderedSelectingItemsControl.HeaderProperty"/>
+        public static readonly StyledProperty<string?> HeaderProperty =
+            AvaloniaProperty.Register<NativeMenuItem, string?>(nameof(Header));
 
-        public bool IsChecked
+        /// <inheritdoc cref="HeaderedSelectingItemsControl.Header"/>
+        public string? Header
         {
-            get => _isChecked;
-            set => SetAndRaise(IsCheckedProperty, ref _isChecked, value);
+            get => GetValue(HeaderProperty);
+            set => SetValue(HeaderProperty, value);
         }
-        
-        public static readonly DirectProperty<NativeMenuItem, NativeMenuItemToggleType> ToggleTypeProperty =
-            AvaloniaProperty.RegisterDirect<NativeMenuItem, NativeMenuItemToggleType>(
-                nameof(ToggleType),
-                o => o.ToggleType,
-                (o, v) => o.ToggleType = v);
-
-        public NativeMenuItemToggleType ToggleType
-        {
-            get => _toggleType;
-            set => SetAndRaise(ToggleTypeProperty, ref _toggleType, value);
-        }
-
-        public static readonly DirectProperty<NativeMenuItem, ICommand> CommandProperty =
-            Button.CommandProperty.AddOwner<NativeMenuItem>(
-                menuItem => menuItem.Command,
-                (menuItem, command) => menuItem.Command = command,
-                enableDataValidation: true);
 
         /// <summary>
-        /// Defines the <see cref="CommandParameter"/> property.
+        /// Defines the <see cref="ToolTip"/> property.
         /// </summary>
-        public static readonly StyledProperty<object> CommandParameterProperty =
-            Button.CommandParameterProperty.AddOwner<MenuItem>();
+        public static readonly StyledProperty<string?> ToolTipProperty =
+            AvaloniaProperty.Register<NativeMenuItem, string?>(nameof(ToolTip));
 
-        public static readonly DirectProperty<NativeMenuItem, bool> IsEnabledProperty =
-           AvaloniaProperty.RegisterDirect<NativeMenuItem, bool>(nameof(IsEnabled), o => o.IsEnabled, (o, v) => o.IsEnabled = v, true);
+        /// <summary>
+        /// Gets or sets the tooltip associated with the menu item.
+        /// This may not be supported by the native menu provider, but
+        /// will be passed on to the non-native fallback menu item if used.
+        /// </summary>
+        public string? ToolTip
+        {
+            get => GetValue(ToolTipProperty);
+            set => SetValue(ToolTipProperty, value);
+        }
 
+        /// <inheritdoc cref="MenuItem.InputGestureProperty"/>
+        public static readonly StyledProperty<KeyGesture?> GestureProperty =
+            AvaloniaProperty.Register<NativeMenuItem, KeyGesture?>(nameof(Gesture));
+
+        /// <inheritdoc cref="MenuItem.InputGesture"/>
+        public KeyGesture? Gesture
+        {
+            get => GetValue(GestureProperty);
+            set => SetValue(GestureProperty, value);
+        }
+
+        /// <inheritdoc cref="MenuItem.IsCheckedProperty"/>
+        public static readonly StyledProperty<bool> IsCheckedProperty =
+            MenuItem.IsCheckedProperty.AddOwner<NativeMenuItem>();
+
+        /// <inheritdoc cref="MenuItem.IsChecked"/>
+        public bool IsChecked
+        {
+            get => GetValue(IsCheckedProperty);
+            set => SetValue(IsCheckedProperty, value);
+        }
+        
+        /// <inheritdoc cref="MenuItem.ToggleTypeProperty"/>
+        public static readonly StyledProperty<MenuItemToggleType> ToggleTypeProperty =
+            AvaloniaProperty.Register<NativeMenuItem, MenuItemToggleType>(nameof(ToggleType));
+
+        /// <inheritdoc cref="MenuItem.ToggleType"/>
+        public MenuItemToggleType ToggleType
+        {
+            get => GetValue(ToggleTypeProperty);
+            set => SetValue(ToggleTypeProperty, value);
+        }
+
+        /// <inheritdoc cref="MenuItem.CommandProperty"/>
+        public static readonly StyledProperty<ICommand?> CommandProperty =
+            MenuItem.CommandProperty.AddOwner<NativeMenuItem>(new(enableDataValidation: true));
+
+        /// <inheritdoc cref="MenuItem.CommandParameterProperty"/>
+        public static readonly StyledProperty<object?> CommandParameterProperty =
+            MenuItem.CommandParameterProperty.AddOwner<NativeMenuItem>();
+
+        /// <inheritdoc cref="InputElement.IsEnabledProperty"/>
+        public static readonly StyledProperty<bool> IsEnabledProperty =
+           AvaloniaProperty.Register<NativeMenuItem, bool>(nameof(IsEnabled), true);
+
+        /// <inheritdoc cref="InputElement.IsEnabled"/>
         public bool IsEnabled
         {
-            get => _isEnabled;
-            set => SetAndRaise(IsEnabledProperty, ref _isEnabled, value);
+            get => GetValue(IsEnabledProperty);
+            set => SetValue(IsEnabledProperty, value);
+        }
+
+        /// <summary>
+        /// Defines the <see cref="IsVisible"/> property.
+        /// </summary>
+        public static readonly StyledProperty<bool> IsVisibleProperty =
+           Visual.IsVisibleProperty.AddOwner<NativeMenuItem>();
+
+        /// <summary>
+        /// Gets or sets a value indicating whether this menu item is visible.
+        /// </summary>
+        public bool IsVisible
+        {
+            get => GetValue(IsVisibleProperty);
+            set => SetValue(IsVisibleProperty, value);
         }
 
         void CanExecuteChanged()
         {
-            IsEnabled = _command?.CanExecute(CommandParameter) ?? true;
+            if (!Dispatcher.UIThread.CheckAccess())
+                Dispatcher.UIThread.Invoke(() => CanExecuteChanged());
+            else
+                SetCurrentValue(IsEnabledProperty, Command?.CanExecute(CommandParameter) ?? true);
         }
 
         public bool HasClickHandlers => Click != null;
 
-        public ICommand Command
+        /// <inheritdoc cref="MenuItem.Command"/>
+        public ICommand? Command
         {
-            get => _command;
-            set
-            {
-                if (_command != null)
-                    WeakSubscriptionManager.Unsubscribe(_command,
-                        nameof(ICommand.CanExecuteChanged), _canExecuteChangedSubscriber);
-
-                SetAndRaise(CommandProperty, ref _command, value);
-
-                if (_command != null)
-                    WeakSubscriptionManager.Subscribe(_command,
-                        nameof(ICommand.CanExecuteChanged), _canExecuteChangedSubscriber);
-
-                CanExecuteChanged();
-            }
+            get => GetValue(CommandProperty);
+            set => SetValue(CommandProperty, value);
         }
 
-        /// <summary>
-        /// Gets or sets the parameter to pass to the <see cref="Command"/> property of a
-        /// <see cref="NativeMenuItem"/>.
-        /// </summary>
-        public object CommandParameter
+        /// <inheritdoc cref="MenuItem.CommandParameter"/>
+        public object? CommandParameter
         {
-            get { return GetValue(CommandParameterProperty); }
-            set { SetValue(CommandParameterProperty, value); }
+            get => GetValue(CommandParameterProperty);
+            set => SetValue(CommandParameterProperty, value);
         }
 
         /// <summary>
         /// Occurs when a <see cref="NativeMenuItem"/> is clicked.
         /// </summary>
-        public event EventHandler Click;
-
-        [Obsolete("Use Click event.")]
-        public event EventHandler Clicked
-        {
-            add => Click += value;
-            remove => Click -= value;
-        }
+        public event EventHandler? Click;
 
         void INativeMenuItemExporterEventsImplBridge.RaiseClicked()
         {
@@ -205,12 +201,40 @@ namespace Avalonia.Controls
                 Command.Execute(CommandParameter);
             }
         }
-    }
-    
-    public enum NativeMenuItemToggleType
-    {
-        None,
-        CheckBox,
-        Radio
+
+        protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+        {
+            base.OnPropertyChanged(change);
+
+            if (change.Property == MenuProperty && change.NewValue is NativeMenu newMenu)
+            {
+                if (newMenu.Parent != null && newMenu.Parent != this)
+                    throw new InvalidOperationException("NativeMenu already has a parent");
+                newMenu.Parent = this;
+            }
+            else if (change.Property == CommandProperty)
+            {
+                if (change.OldValue is ICommand oldCommand)
+                    WeakEvents.CommandCanExecuteChanged.Unsubscribe(oldCommand, _canExecuteChangedSubscriber);
+                if (change.NewValue is ICommand newCommand)
+                    WeakEvents.CommandCanExecuteChanged.Subscribe(newCommand, _canExecuteChangedSubscriber);
+                CanExecuteChanged();
+            }
+            else if (change.Property == CommandParameterProperty && Command is not null)
+            {
+                // The parameter can be assigned after the command, which makes the first query stale.
+                CanExecuteChanged();
+            }
+        }
+
+        internal override void BuildDebugDisplay(StringBuilder builder, bool includeContent)
+        {
+            base.BuildDebugDisplay(builder, includeContent);
+
+            if (includeContent)
+            {
+                DebugDisplayHelper.AppendOptionalValue(builder, nameof(Header), Header, true);
+            }
+        }
     }
 }

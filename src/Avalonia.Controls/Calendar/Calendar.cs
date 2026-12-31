@@ -1,11 +1,14 @@
 ﻿// (c) Copyright Microsoft Corporation.
 // This source is subject to the Microsoft Public License (Ms-PL).
-// Please see http://go.microsoft.com/fwlink/?LinkID=131993 for details.
+// Please see https://go.microsoft.com/fwlink/?LinkID=131993 for details.
 // All other rights reserved.
 
 using System;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Globalization;
+using Avalonia.Automation.Peers;
+using Avalonia.Controls.Metadata;
 using Avalonia.Controls.Primitives;
 using Avalonia.Data;
 using Avalonia.Input;
@@ -222,6 +225,8 @@ namespace Avalonia.Controls
     /// element in XAML.
     /// </para>
     /// </remarks>
+    [TemplatePart(PART_ElementMonth, typeof(CalendarItem))]
+    [TemplatePart(PART_ElementRoot, typeof(Panel))]
     public class Calendar : TemplatedControl
     {
         internal const int RowsPerMonth = 7;
@@ -229,22 +234,20 @@ namespace Avalonia.Controls
         internal const int RowsPerYear = 3;
         internal const int ColumnsPerYear = 4;
 
-        private DateTime? _selectedDate;
         private DateTime _selectedMonth;
         private DateTime _selectedYear;
 
-        private DateTime _displayDate = DateTime.Today;
-        private DateTime? _displayDateStart = null;
-        private DateTime? _displayDateEnd = null;
-
         private bool _isShiftPressed;
-        private bool _displayDateIsChanging = false;
+        private bool _displayDateIsChanging;
+        private bool _isTapRangeSelectionActive;
+        private DateTime? _tapRangeStart;
+        private double _wheelDelta;
 
-        internal CalendarDayButton FocusButton { get; set; }
-        internal CalendarButton FocusCalendarButton { get; set; }
+        internal CalendarDayButton? FocusButton { get; set; }
+        internal CalendarButton? FocusCalendarButton { get; set; }
 
-        internal Panel Root { get; set; }
-        internal CalendarItem MonthControl
+        internal Panel? Root { get; set; }
+        internal CalendarItem? MonthControl
         {
             get
             {
@@ -261,6 +264,7 @@ namespace Avalonia.Controls
             AvaloniaProperty.Register<Calendar, DayOfWeek>(
                     nameof(FirstDayOfWeek),
                     defaultValue: DateTimeHelper.GetCurrentDateFormat().FirstDayOfWeek);
+
         /// <summary>
         /// Gets or sets the day that is considered the beginning of the week.
         /// </summary>
@@ -270,9 +274,10 @@ namespace Avalonia.Controls
         /// </value>
         public DayOfWeek FirstDayOfWeek
         {
-            get { return GetValue(FirstDayOfWeekProperty); }
-            set { SetValue(FirstDayOfWeekProperty, value); }
+            get => GetValue(FirstDayOfWeekProperty);
+            set => SetValue(FirstDayOfWeekProperty, value);
         }
+
         /// <summary>
         /// FirstDayOfWeekProperty property changed handler.
         /// </summary>
@@ -280,15 +285,16 @@ namespace Avalonia.Controls
         private void OnFirstDayOfWeekChanged(AvaloniaPropertyChangedEventArgs e)
         {
 
-            if (IsValidFirstDayOfWeek(e.NewValue))
+            if (IsValidFirstDayOfWeek(e.NewValue!))
             {
                 UpdateMonths();
             }
             else
             {
-                throw new ArgumentOutOfRangeException("d", "Invalid DayOfWeek");
+                throw new ArgumentOutOfRangeException(nameof(e), "Invalid DayOfWeek");
             }
         }
+
         /// <summary>
         /// Inherited code: Requires comment.
         /// </summary>
@@ -311,6 +317,7 @@ namespace Avalonia.Controls
             AvaloniaProperty.Register<Calendar, bool>(
                 nameof(IsTodayHighlighted),
                 defaultValue: true);
+
         /// <summary>
         /// Gets or sets a value indicating whether the current date is
         /// highlighted.
@@ -321,34 +328,70 @@ namespace Avalonia.Controls
         /// </value>
         public bool IsTodayHighlighted
         {
-            get { return GetValue(IsTodayHighlightedProperty); }
-            set { SetValue(IsTodayHighlightedProperty, value); }
+            get => GetValue(IsTodayHighlightedProperty);
+            set => SetValue(IsTodayHighlightedProperty, value);
         }
+
         /// <summary>
         /// IsTodayHighlightedProperty property changed handler.
         /// </summary>
         /// <param name="e">The DependencyPropertyChangedEventArgs.</param>
         private void OnIsTodayHighlightedChanged(AvaloniaPropertyChangedEventArgs e)
         {
-            if (DisplayDate != null)
-            {
-                int i = DateTimeHelper.CompareYearMonth(DisplayDateInternal, DateTime.Today);
+            int i = DateTimeHelper.CompareYearMonth(DisplayDateInternal, DateTime.Today);
 
-                if (i > -2 && i < 2)
-                {
-                    UpdateMonths();
-                }
+            if (i > -2 && i < 2)
+            {
+                UpdateMonths();
             }
         }
 
-        public static readonly StyledProperty<IBrush> HeaderBackgroundProperty =
-            AvaloniaProperty.Register<Calendar, IBrush>(nameof(HeaderBackground));
-        public IBrush HeaderBackground
+        public static readonly StyledProperty<IBrush?> HeaderBackgroundProperty =
+            AvaloniaProperty.Register<Calendar, IBrush?>(nameof(HeaderBackground));
+
+        public IBrush? HeaderBackground
         {
-            get { return GetValue(HeaderBackgroundProperty); }
-            set { SetValue(HeaderBackgroundProperty, value); }
+            get => GetValue(HeaderBackgroundProperty);
+            set => SetValue(HeaderBackgroundProperty, value);
         }
 
+        /// <summary>
+        /// Defines the <see cref="IsWeekNumberVisible"/> property.
+        /// </summary>
+        public static readonly StyledProperty<bool> IsWeekNumberVisibleProperty =
+            AvaloniaProperty.Register<Calendar, bool>(nameof(IsWeekNumberVisible));
+
+        /// <summary>
+        /// Gets or sets a value indicating whether week numbers are shown in the month view.
+        /// </summary>
+        public bool IsWeekNumberVisible
+        {
+            get => GetValue(IsWeekNumberVisibleProperty);
+            set => SetValue(IsWeekNumberVisibleProperty, value);
+        }
+
+        /// <summary>
+        /// Defines the <see cref="WeekNumberRule"/> property.
+        /// </summary>
+        public static readonly StyledProperty<CalendarWeekRule> WeekNumberRuleProperty =
+            AvaloniaProperty.Register<Calendar, CalendarWeekRule>(
+                nameof(WeekNumberRule),
+                defaultValue: DateTimeHelper.GetCurrentDateFormat().CalendarWeekRule);
+
+        /// <summary>
+        /// Gets or sets the rule used to determine the first week of the year for week number display.
+        /// The default is taken from the current culture.
+        /// </summary>
+        /// <remarks>
+        /// Use <c>WeekNumberRule</c> = <see cref="CalendarWeekRule.FirstFourDayWeek"/> in combination with <c>FirstDayOfWeek</c> = <see cref="DayOfWeek.Monday"/>
+        /// for ISO 8601 week numbering. (see also: <see cref="ISOWeek"/>)
+        /// </remarks>
+        public CalendarWeekRule WeekNumberRule
+        {
+            get => GetValue(WeekNumberRuleProperty);
+            set => SetValue(WeekNumberRuleProperty, value);
+        }
+        
         public static readonly StyledProperty<CalendarMode> DisplayModeProperty =
             AvaloniaProperty.Register<Calendar, CalendarMode>(
                 nameof(DisplayMode),
@@ -360,22 +403,23 @@ namespace Avalonia.Controls
         /// </summary>
         /// <value>
         /// A value indicating what length of time the
-        /// <see cref="T:System.Windows.Controls.Calendar" /> should display.
+        /// <see cref="T:Avalonia.Controls.Calendar" /> should display.
         /// </value>
         public CalendarMode DisplayMode
         {
-            get { return GetValue(DisplayModeProperty); }
-            set { SetValue(DisplayModeProperty, value); }
+            get => GetValue(DisplayModeProperty);
+            set => SetValue(DisplayModeProperty, value);
         }
+
         /// <summary>
         /// DisplayModeProperty property changed handler.
         /// </summary>
         /// <param name="e">The DependencyPropertyChangedEventArgs.</param>
         private void OnDisplayModePropertyChanged(AvaloniaPropertyChangedEventArgs e)
         {
-            CalendarMode mode = (CalendarMode)e.NewValue;
-            CalendarMode oldMode = (CalendarMode)e.OldValue;
-            CalendarItem monthControl = MonthControl;
+            CalendarMode mode = (CalendarMode)e.NewValue!;
+            CalendarMode oldMode = (CalendarMode)e.OldValue!;
+            CalendarItem? monthControl = MonthControl;
 
             if (monthControl != null)
             {
@@ -389,13 +433,13 @@ namespace Avalonia.Controls
                         }
                     case CalendarMode.Year:
                         {
-                            DisplayDate = SelectedMonth;
+                            SetCurrentValue(DisplayDateProperty, SelectedMonth);
                             SelectedYear = SelectedMonth;
                             break;
                         }
                     case CalendarMode.Decade:
                         {
-                            DisplayDate = SelectedYear;
+                            SetCurrentValue(DisplayDateProperty, SelectedYear);
                             SelectedMonth = SelectedYear;
                             break;
                         }
@@ -416,6 +460,7 @@ namespace Avalonia.Controls
                         }
                 }
             }
+            monthControl?.UpdateWeekNumberLabelsVisibility();
             OnDisplayModeChanged(new CalendarModeChangedEventArgs((CalendarMode)e.OldValue, mode));
         }
         private static bool IsValidDisplayMode(CalendarMode mode)
@@ -424,6 +469,7 @@ namespace Avalonia.Controls
                 || mode == CalendarMode.Year
                 || mode == CalendarMode.Decade;
         }
+
         private void OnDisplayModeChanged(CalendarModeChangedEventArgs args)
         {
             DisplayModeChanged?.Invoke(this, args);
@@ -433,13 +479,19 @@ namespace Avalonia.Controls
             AvaloniaProperty.Register<Calendar, CalendarSelectionMode>(
                 nameof(SelectionMode),
                 defaultValue: CalendarSelectionMode.SingleDate);
+
+        public static readonly StyledProperty<bool> AllowTapRangeSelectionProperty =
+            AvaloniaProperty.Register<Calendar, bool>(
+                nameof(AllowTapRangeSelection),
+                defaultValue: true);
+
         /// <summary>
         /// Gets or sets a value that indicates what kind of selections are
         /// allowed.
         /// </summary>
         /// <value>
         /// A value that indicates the current selection mode. The default is
-        /// <see cref="F:System.Windows.Controls.CalendarSelectionMode.SingleDate" />.
+        /// <see cref="F:Avalonia.Controls.CalendarSelectionMode.SingleDate" />.
         /// </value>
         /// <remarks>
         /// <para>
@@ -454,23 +506,53 @@ namespace Avalonia.Controls
         /// </remarks>
         public CalendarSelectionMode SelectionMode
         {
-            get { return GetValue(SelectionModeProperty); }
-            set { SetValue(SelectionModeProperty, value); }
+            get => GetValue(SelectionModeProperty);
+            set => SetValue(SelectionModeProperty, value);
         }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether tap-to-select range mode is enabled.
+        /// When enabled, users can tap a start date and then tap an end date to select a range.
+        /// </summary>
+        /// <value>
+        /// True to enable tap range selection; otherwise, false. The default is false.
+        /// </value>
+        /// <remarks>
+        /// This feature only works when SelectionMode is set to SingleRange.
+        /// When enabled, the first tap selects the start date, and the second tap selects 
+        /// the end date to complete the range. Tapping a third date starts a new range.
+        /// </remarks>
+        public bool AllowTapRangeSelection
+        {
+            get => GetValue(AllowTapRangeSelectionProperty);
+            set => SetValue(AllowTapRangeSelectionProperty, value);
+        }
+
         private void OnSelectionModeChanged(AvaloniaPropertyChangedEventArgs e)
         {
-            if (IsValidSelectionMode(e.NewValue))
+            if (IsValidSelectionMode(e.NewValue!))
             {
                 _displayDateIsChanging = true;
-                SelectedDate = null;
+                SetCurrentValue(SelectedDateProperty, null);
                 _displayDateIsChanging = false;
                 SelectedDates.Clear();
+                
+                // Reset tap range selection state when mode changes
+                _isTapRangeSelectionActive = false;
+                _tapRangeStart = null;
             }
             else
             {
-                throw new ArgumentOutOfRangeException("d", "Invalid SelectionMode");
+                throw new ArgumentOutOfRangeException(nameof(e), "Invalid SelectionMode");
             }
         }
+
+        private void OnAllowTapRangeSelectionChanged(AvaloniaPropertyChangedEventArgs e)
+        {
+            _isTapRangeSelectionActive = false;
+            _tapRangeStart = null;
+        }
+
         /// <summary>
         /// Inherited code: Requires comment.
         /// </summary>
@@ -486,30 +568,28 @@ namespace Avalonia.Controls
                 || mode == CalendarSelectionMode.None;
         }
 
-        public static readonly DirectProperty<Calendar, DateTime?> SelectedDateProperty =
-            AvaloniaProperty.RegisterDirect<Calendar, DateTime?>(
-                nameof(SelectedDate),
-                o => o.SelectedDate,
-                (o, v) => o.SelectedDate = v,
+        public static readonly StyledProperty<DateTime?> SelectedDateProperty =
+            AvaloniaProperty.Register<Calendar, DateTime?>(nameof(SelectedDate),
                 defaultBindingMode: BindingMode.TwoWay);
+
         /// <summary>
         /// Gets or sets the currently selected date.
         /// </summary>
         /// <value>The date currently selected. The default is null.</value>
         /// <exception cref="T:System.ArgumentOutOfRangeException">
         /// The given date is outside the range specified by
-        /// <see cref="P:System.Windows.Controls.Calendar.DisplayDateStart" />
-        /// and <see cref="P:System.Windows.Controls.Calendar.DisplayDateEnd" />
+        /// <see cref="P:Avalonia.Controls.Calendar.DisplayDateStart" />
+        /// and <see cref="P:Avalonia.Controls.Calendar.DisplayDateEnd" />
         /// -or-
         /// The given date is in the
-        /// <see cref="P:System.Windows.Controls.Calendar.BlackoutDates" />
+        /// <see cref="P:Avalonia.Controls.Calendar.BlackoutDates" />
         /// collection.
         /// </exception>
         /// <exception cref="T:System.InvalidOperationException">
         /// If set to anything other than null when
-        /// <see cref="P:System.Windows.Controls.Calendar.SelectionMode" /> is
+        /// <see cref="P:Avalonia.Controls.Calendar.SelectionMode" /> is
         /// set to
-        /// <see cref="F:System.Windows.Controls.CalendarSelectionMode.None" />.
+        /// <see cref="F:Avalonia.Controls.CalendarSelectionMode.None" />.
         /// </exception>
         /// <remarks>
         /// Use this property when SelectionMode is set to SingleDate.  In other
@@ -517,8 +597,8 @@ namespace Avalonia.Controls
         /// </remarks>
         public DateTime? SelectedDate
         {
-            get { return _selectedDate; }
-            set { SetAndRaise(SelectedDateProperty, ref _selectedDate, value); }
+            get => GetValue(SelectedDateProperty);
+            set => SetValue(SelectedDateProperty, value);
         }
         private void OnSelectedDateChanged(AvaloniaPropertyChangedEventArgs e)
         {
@@ -562,7 +642,7 @@ namespace Avalonia.Controls
                     }
                     else
                     {
-                        throw new ArgumentOutOfRangeException("d", "SelectedDate value is not valid.");
+                        throw new ArgumentOutOfRangeException(nameof(e), "SelectedDate value is not valid.");
                     }
                 }
                 else
@@ -576,7 +656,7 @@ namespace Avalonia.Controls
         /// Gets a collection of selected dates.
         /// </summary>
         /// <value>
-        /// A <see cref="T:System.Windows.Controls.SelectedDatesCollection" />
+        /// A <see cref="T:Avalonia.Controls.Primitives.SelectedDatesCollection" />
         /// object that contains the currently selected dates. The default is an
         /// empty collection.
         /// </value>
@@ -640,12 +720,12 @@ namespace Avalonia.Controls
                 SelectedDatesChanged?.Invoke(this, e);
             }
         }
-        
+
         internal Collection<DateTime> RemovedItems { get; set; }
         internal DateTime? LastSelectedDateInternal { get; set; }
         internal DateTime? LastSelectedDate
         {
-            get { return LastSelectedDateInternal; }
+            get => LastSelectedDateInternal;
             set
             {
                 LastSelectedDateInternal = value;
@@ -656,7 +736,7 @@ namespace Avalonia.Controls
                     {
                         FocusButton.IsCurrent = false;
                     }
-                    FocusButton = FindDayButtonFromDay(LastSelectedDate.Value);
+                    FocusButton = FindDayButtonFromDay(LastSelectedDate!.Value);
                     if (FocusButton != null)
                     {
                         FocusButton.IsCurrent = HasFocusInternal;
@@ -667,7 +747,7 @@ namespace Avalonia.Controls
 
         internal DateTime SelectedMonth
         {
-            get { return _selectedMonth; }
+            get => _selectedMonth;
             set
             {
                 int monthDifferenceStart = DateTimeHelper.CompareYearMonth(value, DisplayDateRangeStart);
@@ -693,7 +773,7 @@ namespace Avalonia.Controls
         }
         internal DateTime SelectedYear
         {
-            get { return _selectedYear; }
+            get => _selectedYear;
             set
             {
                 if (value.Year < DisplayDateRangeStart.Year)
@@ -714,21 +794,19 @@ namespace Avalonia.Controls
             }
         }
 
-        public static readonly DirectProperty<Calendar, DateTime> DisplayDateProperty =
-            AvaloniaProperty.RegisterDirect<Calendar, DateTime>(
-                nameof(DisplayDate),
-                o => o.DisplayDate,
-                (o, v) => o.DisplayDate = v,
+        public static readonly StyledProperty<DateTime> DisplayDateProperty =
+            AvaloniaProperty.Register<Calendar, DateTime>(nameof(DisplayDate),
                 defaultBindingMode: BindingMode.TwoWay);
+
         /// <summary>
         /// Gets or sets the date to display.
         /// </summary>
         /// <value>The date to display.</value>
         /// <exception cref="T:System.ArgumentOutOfRangeException">
         /// The given date is not in the range specified by
-        /// <see cref="P:System.Windows.Controls.Calendar.DisplayDateStart" />
+        /// <see cref="P:Avalonia.Controls.Calendar.DisplayDateStart" />
         /// and
-        /// <see cref="P:System.Windows.Controls.Calendar.DisplayDateEnd" />.
+        /// <see cref="P:Avalonia.Controls.Calendar.DisplayDateEnd" />.
         /// </exception>
         /// <remarks>
         /// <para>
@@ -747,18 +825,18 @@ namespace Avalonia.Controls
         /// </remarks>
         public DateTime DisplayDate
         {
-            get { return _displayDate; }
-            set { SetAndRaise(DisplayDateProperty, ref _displayDate, value); }
+            get => GetValue(DisplayDateProperty);
+            set => SetValue(DisplayDateProperty, value);
         }
         internal DateTime DisplayDateInternal { get; private set; }
 
         private void OnDisplayDateChanged(AvaloniaPropertyChangedEventArgs e)
         {
-            UpdateDisplayDate(this, (DateTime)e.NewValue, (DateTime)e.OldValue);
+            UpdateDisplayDate(this, (DateTime)e.NewValue!, (DateTime)e.OldValue!);
         }
         private static void UpdateDisplayDate(Calendar c, DateTime addedDate, DateTime removedDate)
         {
-            Contract.Requires<ArgumentNullException>(c != null);
+            _ = c ?? throw new ArgumentNullException(nameof(c));
 
             // If DisplayDate < DisplayDateStart, DisplayDate = DisplayDateStart
             if (DateTime.Compare(addedDate, c.DisplayDateRangeStart) < 0)
@@ -783,11 +861,8 @@ namespace Avalonia.Controls
             DisplayDateChanged?.Invoke(this, e);
         }
 
-        public static readonly DirectProperty<Calendar, DateTime?> DisplayDateStartProperty =
-            AvaloniaProperty.RegisterDirect<Calendar, DateTime?>(
-                nameof(DisplayDateStart),
-                o => o.DisplayDateStart,
-                (o, v) => o.DisplayDateStart = v,
+        public static readonly StyledProperty<DateTime?> DisplayDateStartProperty =
+            AvaloniaProperty.Register<Calendar, DateTime?>(nameof(DisplayDateStart),
                 defaultBindingMode: BindingMode.TwoWay);
         /// <summary>
         /// Gets or sets the first date to be displayed.
@@ -801,8 +876,8 @@ namespace Avalonia.Controls
         /// </remarks>
         public DateTime? DisplayDateStart
         {
-            get { return _displayDateStart; }
-            set { SetAndRaise(DisplayDateStartProperty, ref _displayDateStart, value); }
+            get => GetValue(DisplayDateStartProperty);
+            set => SetValue(DisplayDateStartProperty, value);
         }
         private void OnDisplayDateStartChanged(AvaloniaPropertyChangedEventArgs e)
         {
@@ -818,7 +893,7 @@ namespace Avalonia.Controls
 
                     if (selectedDateMin.HasValue && DateTime.Compare(selectedDateMin.Value, newValue.Value) < 0)
                     {
-                        DisplayDateStart = selectedDateMin.Value;
+                        SetCurrentValue(DisplayDateStartProperty, selectedDateMin.Value);
                         return;
                     }
 
@@ -826,14 +901,14 @@ namespace Avalonia.Controls
                     // DisplayDateEnd = DisplayDateStart
                     if (DateTime.Compare(newValue.Value, DisplayDateRangeEnd) > 0)
                     {
-                        DisplayDateEnd = DisplayDateStart;
+                        SetCurrentValue(DisplayDateEndProperty, DisplayDateStart);
                     }
 
                     // If DisplayDate < DisplayDateStart,
                     // DisplayDate = DisplayDateStart
                     if (DateTimeHelper.CompareYearMonth(newValue.Value, DisplayDateInternal) > 0)
                     {
-                        DisplayDate = newValue.Value;
+                        SetCurrentValue(DisplayDateProperty, newValue.Value);
                     }
                 }
                 UpdateMonths();
@@ -871,7 +946,7 @@ namespace Avalonia.Controls
             if (cal.SelectedDates.Count > 0)
             {
                 selectedDateMin = cal.SelectedDates[0];
-                Debug.Assert(DateTime.Compare(cal.SelectedDate.Value, selectedDateMin) == 0, "The SelectedDate should be the minimum selected date!");
+                Debug.Assert(DateTime.Compare(cal.SelectedDate!.Value, selectedDateMin) == 0, "The SelectedDate should be the minimum selected date!");
             }
             else
             {
@@ -889,16 +964,13 @@ namespace Avalonia.Controls
         }
         internal DateTime DisplayDateRangeStart
         {
-            get { return DisplayDateStart.GetValueOrDefault(DateTime.MinValue); }
+            get => DisplayDateStart.GetValueOrDefault(DateTime.MinValue);
         }
 
-        public static readonly DirectProperty<Calendar, DateTime?> DisplayDateEndProperty =
-            AvaloniaProperty.RegisterDirect<Calendar, DateTime?>(
-                nameof(DisplayDateEnd),
-                o => o.DisplayDateEnd,
-                (o, v) => o.DisplayDateEnd = v,
+        public static readonly StyledProperty<DateTime?> DisplayDateEndProperty =
+            AvaloniaProperty.Register<Calendar, DateTime?>(nameof(DisplayDateEnd),
                 defaultBindingMode: BindingMode.TwoWay);
-        
+
         /// <summary>
         /// Gets or sets the last date to be displayed.
         /// </summary>
@@ -911,8 +983,8 @@ namespace Avalonia.Controls
         /// </remarks>
         public DateTime? DisplayDateEnd
         {
-            get { return _displayDateEnd; }
-            set { SetAndRaise(DisplayDateEndProperty, ref _displayDateEnd, value); }
+            get => GetValue(DisplayDateEndProperty);
+            set => SetValue(DisplayDateEndProperty, value);
         }
 
         private void OnDisplayDateEndChanged(AvaloniaPropertyChangedEventArgs e)
@@ -929,7 +1001,7 @@ namespace Avalonia.Controls
 
                     if (selectedDateMax.HasValue && DateTime.Compare(selectedDateMax.Value, newValue.Value) > 0)
                     {
-                        DisplayDateEnd = selectedDateMax.Value;
+                        SetCurrentValue(DisplayDateEndProperty, selectedDateMax.Value);
                         return;
                     }
 
@@ -937,7 +1009,7 @@ namespace Avalonia.Controls
                     // DisplayDateEnd = DisplayDateStart
                     if (DateTime.Compare(newValue.Value, DisplayDateRangeStart) < 0)
                     {
-                        DisplayDateEnd = DisplayDateStart;
+                        SetCurrentValue(DisplayDateEndProperty, DisplayDateStart);
                         return;
                     }
 
@@ -945,7 +1017,7 @@ namespace Avalonia.Controls
                     // DisplayDate = DisplayDateEnd
                     if (DateTimeHelper.CompareYearMonth(newValue.Value, DisplayDateInternal) < 0)
                     {
-                        DisplayDate = newValue.Value;
+                        SetCurrentValue(DisplayDateProperty, newValue.Value);
                     }
                 }
                 UpdateMonths();
@@ -959,7 +1031,7 @@ namespace Avalonia.Controls
             if (cal.SelectedDates.Count > 0)
             {
                 selectedDateMax = cal.SelectedDates[0];
-                Debug.Assert(DateTime.Compare(cal.SelectedDate.Value, selectedDateMax) == 0, "The SelectedDate should be the maximum SelectedDate!");
+                Debug.Assert(DateTime.Compare(cal.SelectedDate!.Value, selectedDateMax) == 0, "The SelectedDate should be the maximum SelectedDate!");
             }
             else
             {
@@ -977,7 +1049,7 @@ namespace Avalonia.Controls
         }
         internal DateTime DisplayDateRangeEnd
         {
-            get { return DisplayDateEnd.GetValueOrDefault(DateTime.MaxValue); }
+            get => DisplayDateEnd.GetValueOrDefault(DateTime.MaxValue);
         }
 
         internal DateTime? HoverStart { get; set; }
@@ -985,7 +1057,7 @@ namespace Avalonia.Controls
         internal DateTime? HoverEndInternal { get; set; }
         internal DateTime? HoverEnd
         {
-            get { return HoverEndInternal; }
+            get => HoverEndInternal;
             set
             {
                 HoverEndInternal = value;
@@ -1003,9 +1075,9 @@ namespace Avalonia.Controls
         /// </summary>
         internal bool CalendarDatePickerDisplayDateFlag { get; set; }
 
-        internal CalendarDayButton FindDayButtonFromDay(DateTime day)
+        internal CalendarDayButton? FindDayButtonFromDay(DateTime day)
         {
-            CalendarItem monthControl = MonthControl;
+            CalendarItem? monthControl = MonthControl;
 
             // REMOVE_RTM: should be updated if we support MultiCalendar
             int count = RowsPerMonth * ColumnsPerMonth;
@@ -1054,7 +1126,7 @@ namespace Avalonia.Controls
         internal void OnHeaderClick()
         {
             Debug.Assert(DisplayMode == CalendarMode.Year || DisplayMode == CalendarMode.Decade, "The DisplayMode should be Year or Decade");
-            CalendarItem monthControl = MonthControl;
+            CalendarItem? monthControl = MonthControl;
             if (monthControl != null && monthControl.MonthView != null && monthControl.YearView != null)
             {
                 monthControl.MonthView.IsVisible = false;
@@ -1065,7 +1137,7 @@ namespace Avalonia.Controls
 
         internal void ResetStates()
         {
-            CalendarItem monthControl = MonthControl;
+            CalendarItem? monthControl = MonthControl;
             int count = RowsPerMonth * ColumnsPerMonth;
             if (monthControl != null)
             {
@@ -1083,7 +1155,7 @@ namespace Avalonia.Controls
 
         internal void UpdateMonths()
         {
-            CalendarItem monthControl = MonthControl;
+            CalendarItem? monthControl = MonthControl;
             if (monthControl != null)
             {
                 switch (DisplayMode)
@@ -1163,6 +1235,8 @@ namespace Avalonia.Controls
         {
             if (HoverEnd != null && HoverStart != null)
             {
+                Debug.Assert(MonthControl is not null);
+
                 int startIndex, endIndex, i;
                 CalendarItem monthControl = MonthControl;
 
@@ -1173,7 +1247,7 @@ namespace Avalonia.Controls
 
                     for (i = startIndex; i <= endIndex; i++)
                     {
-                        if (monthControl.MonthView.Children[i] is CalendarDayButton b)
+                        if (monthControl.MonthView!.Children[i] is CalendarDayButton b)
                         {
                             b.IsSelected = true;
                             var d = b.DataContext as DateTime?;
@@ -1201,6 +1275,8 @@ namespace Avalonia.Controls
         {
             if (HoverEnd != null && HoverStart != null)
             {
+                Debug.Assert(MonthControl is not null);
+
                 CalendarItem monthControl = MonthControl;
 
                 if (HoverEndIndex != null && HoverStartIndex != null)
@@ -1212,7 +1288,7 @@ namespace Avalonia.Controls
                     {
                         for (i = startIndex; i <= endIndex; i++)
                         {
-                            if (monthControl.MonthView.Children[i] is CalendarDayButton b)
+                            if (monthControl.MonthView!.Children[i] is CalendarDayButton b)
                             {
                                 var d = b.DataContext as DateTime?;
 
@@ -1222,7 +1298,7 @@ namespace Avalonia.Controls
                                     {
                                         b.IsSelected = false;
                                     }
-                                } 
+                                }
                             }
                         }
                     }
@@ -1231,7 +1307,7 @@ namespace Avalonia.Controls
                         // It is SingleRange
                         for (i = startIndex; i <= endIndex; i++)
                         {
-                            ((CalendarDayButton)monthControl.MonthView.Children[i]).IsSelected = false;
+                            ((CalendarDayButton)monthControl.MonthView!.Children[i]).IsSelected = false;
                         }
                     }
                 }
@@ -1239,6 +1315,11 @@ namespace Avalonia.Controls
         }
         internal void SortHoverIndexes(out int startIndex, out int endIndex)
         {
+            Debug.Assert(HoverStart.HasValue);
+            Debug.Assert(HoverEnd.HasValue);
+            Debug.Assert(HoverStartIndex.HasValue);
+            Debug.Assert(HoverEndIndex.HasValue);
+
             if (DateTimeHelper.CompareDays(HoverEnd.Value, HoverStart.Value) > 0)
             {
                 startIndex = HoverStartIndex.Value;
@@ -1253,7 +1334,7 @@ namespace Avalonia.Controls
 
         internal void OnPreviousClick()
         {
-            if (DisplayMode == CalendarMode.Month && DisplayDate != null)
+            if (DisplayMode == CalendarMode.Month)
             {
                 DateTime? d = DateTimeHelper.AddMonths(DateTimeHelper.DiscardDayTime(DisplayDate), -1);
                 if (d.HasValue)
@@ -1262,7 +1343,7 @@ namespace Avalonia.Controls
                     {
                         LastSelectedDate = d.Value;
                     }
-                    DisplayDate = d.Value;
+                    SetCurrentValue(DisplayDateProperty, d.Value);
                 }
             }
             else
@@ -1301,7 +1382,7 @@ namespace Avalonia.Controls
         }
         internal void OnNextClick()
         {
-            if (DisplayMode == CalendarMode.Month && DisplayDate != null)
+            if (DisplayMode == CalendarMode.Month)
             {
                 DateTime? d = DateTimeHelper.AddMonths(DateTimeHelper.DiscardDayTime(DisplayDate), 1);
                 if (d.HasValue)
@@ -1310,7 +1391,7 @@ namespace Avalonia.Controls
                     {
                         LastSelectedDate = d.Value;
                     }
-                    DisplayDate = d.Value;
+                    SetCurrentValue(DisplayDateProperty, d.Value);
                 }
             }
             else
@@ -1373,6 +1454,8 @@ namespace Avalonia.Controls
         }
         private void OnMonthClick()
         {
+            Debug.Assert(MonthControl is not null);
+
             CalendarItem monthControl = MonthControl;
             if (monthControl != null && monthControl.YearView != null && monthControl.MonthView != null)
             {
@@ -1400,29 +1483,29 @@ namespace Avalonia.Controls
             }
         }
 
-        public event EventHandler<SelectionChangedEventArgs> SelectedDatesChanged;
+        public event EventHandler<SelectionChangedEventArgs>? SelectedDatesChanged;
 
         /// <summary>
         /// Occurs when the
-        /// <see cref="P:System.Windows.Controls.Calendar.DisplayDate" />
+        /// <see cref="P:Avalonia.Controls.Calendar.DisplayDate" />
         /// property is changed.
         /// </summary>
         /// <remarks>
         /// This event occurs after DisplayDate is assigned its new value.
         /// </remarks>
-        public event EventHandler<CalendarDateChangedEventArgs> DisplayDateChanged;
+        public event EventHandler<CalendarDateChangedEventArgs>? DisplayDateChanged;
 
         /// <summary>
         /// Occurs when the
-        /// <see cref="P:System.Windows.Controls.Calendar.DisplayMode" />
+        /// <see cref="P:Avalonia.Controls.Calendar.DisplayMode" />
         /// property is changed.
         /// </summary>
-        public event EventHandler<CalendarModeChangedEventArgs> DisplayModeChanged;
+        public event EventHandler<CalendarModeChangedEventArgs>? DisplayModeChanged;
 
         /// <summary>
         /// Inherited code: Requires comment.
         /// </summary>
-        internal event EventHandler<PointerReleasedEventArgs> DayButtonMouseUp;
+        internal event EventHandler<PointerReleasedEventArgs>? DayButtonMouseUp;
 
         /// <summary>
         /// This method adds the days that were selected by Keyboard to the
@@ -1443,6 +1526,94 @@ namespace Avalonia.Controls
                 SelectedDates.AddRange(HoverStart.Value, HoverEnd.Value);
             }
         }
+
+        /// <summary>
+        /// Handles tap range selection logic for date range selection.
+        /// </summary>
+        /// <param name="selectedDate">The date that was tapped.</param>
+        /// <returns>True if the tap was handled as part of range selection; otherwise, false.</returns>
+        internal bool ProcessTapRangeSelection(DateTime selectedDate)
+        {
+            if (!AllowTapRangeSelection || 
+                (SelectionMode != CalendarSelectionMode.SingleRange && SelectionMode != CalendarSelectionMode.MultipleRange))
+            {
+                return false;
+            }
+
+            if (!IsValidDateSelection(this, selectedDate))
+            {
+                return false;
+            }
+
+            if (!_isTapRangeSelectionActive || !_tapRangeStart.HasValue)
+            {
+                _isTapRangeSelectionActive = true;
+                _tapRangeStart = selectedDate;
+                
+                if (SelectionMode == CalendarSelectionMode.SingleRange)
+                {
+                    foreach (DateTime item in SelectedDates)
+                    {
+                        RemovedItems.Add(item);
+                    }
+                    SelectedDates.ClearInternal();
+                }
+
+                if (!SelectedDates.Contains(selectedDate))
+                {
+                    SelectedDates.Add(selectedDate);
+                }
+
+                return true;
+            }
+            else
+            {
+                DateTime startDate = _tapRangeStart.Value;
+                DateTime endDate = selectedDate;
+
+                if (DateTime.Compare(startDate, endDate) > 0)
+                {
+                    (startDate, endDate) = (endDate, startDate);
+                }
+
+                CalendarDateRange range = new CalendarDateRange(startDate, endDate);
+                if (BlackoutDates.ContainsAny(range))
+                {
+                    _tapRangeStart = selectedDate;
+                    
+                    if (SelectionMode == CalendarSelectionMode.SingleRange)
+                    {
+                        foreach (DateTime item in SelectedDates)
+                        {
+                            RemovedItems.Add(item);
+                        }
+                        SelectedDates.ClearInternal();
+                    }
+                    
+                    if (!SelectedDates.Contains(selectedDate))
+                    {
+                        SelectedDates.Add(selectedDate);
+                    }
+                    return true;
+                }
+
+                if (SelectionMode == CalendarSelectionMode.SingleRange)
+                {
+                    foreach (DateTime item in SelectedDates)
+                    {
+                        RemovedItems.Add(item);
+                    }
+                    SelectedDates.ClearInternal();
+                }
+
+                SelectedDates.AddRange(startDate, endDate);
+
+                _isTapRangeSelectionActive = false;
+                _tapRangeStart = null;
+
+                return true;
+            }
+        }
         private void ProcessSelection(bool shift, DateTime? lastSelectedDate, int? index)
         {
             if (SelectionMode == CalendarSelectionMode.None && lastSelectedDate != null)
@@ -1450,6 +1621,17 @@ namespace Avalonia.Controls
                 OnDayClick(lastSelectedDate.Value);
                 return;
             }
+
+            // Handle tap range selection.
+            if (lastSelectedDate != null && index == null && !shift)
+            {
+                if (ProcessTapRangeSelection(lastSelectedDate.Value))
+                {
+                    OnDayClick(lastSelectedDate.Value);
+                    return;
+                }
+            }
+
             if (lastSelectedDate != null && IsValidKeyboardSelection(this, lastSelectedDate.Value))
             {
                 if (SelectionMode == CalendarSelectionMode.SingleRange || SelectionMode == CalendarSelectionMode.MultipleRange)
@@ -1461,7 +1643,7 @@ namespace Avalonia.Controls
                     SelectedDates.ClearInternal();
                     if (shift)
                     {
-                        CalendarDayButton b;
+                        CalendarDayButton? b;
                         _isShiftPressed = true;
                         if (HoverStart == null)
                         {
@@ -1513,6 +1695,8 @@ namespace Avalonia.Controls
                             }
                             else
                             {
+                                Debug.Assert(HoverEndInternal is not null);
+
                                 // For Home, End, PageUp and PageDown Keys there
                                 // is no easy way to predict the index value
                                 b = FindDayButtonFromDay(HoverEndInternal.Value);
@@ -1524,6 +1708,7 @@ namespace Avalonia.Controls
                             }
                         }
 
+                        Debug.Assert(HoverEnd is not null);
                         OnDayClick(HoverEnd.Value);
                         HighlightDays();
                     }
@@ -1557,7 +1742,7 @@ namespace Avalonia.Controls
             base.OnPointerReleased(e);
             if (!HasFocusInternal && e.InitialPressMouseButton == MouseButton.Left)
             {
-                FocusManager.Instance.Focus(this);
+                Focus();
             }
         }
 
@@ -1577,9 +1762,21 @@ namespace Avalonia.Controls
             {
                 CalendarExtensions.GetMetaKeyState(e.KeyModifiers, out bool ctrl, out bool shift);
 
+                // Touchpads send many small deltas, so only step once they add up to a whole notch.
+                _wheelDelta += e.Delta.Y;
+
+                if (Math.Abs(_wheelDelta) < 1)
+                {
+                    e.Handled = true;
+                    return;
+                }
+
+                var up = _wheelDelta > 0;
+                _wheelDelta = 0;
+
                 if (!ctrl)
                 {
-                    if (e.Delta.Y > 0)
+                    if (up)
                     {
                         ProcessPageUpKey(false);
                     }
@@ -1590,7 +1787,7 @@ namespace Avalonia.Controls
                 }
                 else
                 {
-                    if (e.Delta.Y > 0)
+                    if (up)
                     {
                         ProcessDownKey(ctrl, shift);
                     }
@@ -1615,7 +1812,7 @@ namespace Avalonia.Controls
         {
             if (DisplayMode == CalendarMode.Month)
             {
-                if (LastSelectedDate.HasValue && DisplayDateInternal != null)
+                if (LastSelectedDate.HasValue)
                 {
                     // If a blackout day is inactive, when clicked on it, the
                     // previous inactive day which is not a blackout day can get
@@ -1692,7 +1889,7 @@ namespace Avalonia.Controls
                         if (ctrl)
                         {
                             SelectedMonth = DisplayDateInternal;
-                            DisplayMode = CalendarMode.Year;
+                            SetCurrentValue(DisplayModeProperty, CalendarMode.Year);
                         }
                         else
                         {
@@ -1706,7 +1903,7 @@ namespace Avalonia.Controls
                         if (ctrl)
                         {
                             SelectedYear = SelectedMonth;
-                            DisplayMode = CalendarMode.Decade;
+                            SetCurrentValue(DisplayModeProperty, CalendarMode.Decade);
                         }
                         else
                         {
@@ -1743,8 +1940,8 @@ namespace Avalonia.Controls
                     {
                         if (ctrl)
                         {
-                            DisplayDate = SelectedMonth;
-                            DisplayMode = CalendarMode.Month;
+                            SetCurrentValue(DisplayDateProperty, SelectedMonth);
+                            SetCurrentValue(DisplayModeProperty, CalendarMode.Month);
                         }
                         else
                         {
@@ -1758,7 +1955,7 @@ namespace Avalonia.Controls
                         if (ctrl)
                         {
                             SelectedMonth = SelectedYear;
-                            DisplayMode = CalendarMode.Year;
+                            SetCurrentValue(DisplayModeProperty, CalendarMode.Year);
                         }
                         else
                         {
@@ -1823,14 +2020,14 @@ namespace Avalonia.Controls
             {
                 case CalendarMode.Year:
                     {
-                        DisplayDate = SelectedMonth;
-                        DisplayMode = CalendarMode.Month;
+                        SetCurrentValue(DisplayDateProperty, SelectedMonth);
+                        SetCurrentValue(DisplayModeProperty, CalendarMode.Month);
                         return true;
                     }
                 case CalendarMode.Decade:
                     {
                         SelectedMonth = SelectedYear;
-                        DisplayMode = CalendarMode.Year;
+                        SetCurrentValue(DisplayModeProperty, CalendarMode.Year);
                         return true;
                     }
             }
@@ -1867,24 +2064,21 @@ namespace Avalonia.Controls
             {
                 case CalendarMode.Month:
                     {
-                        if (DisplayDate != null)
-                        {
-                            DateTime? selectedDate = new DateTime(DisplayDateInternal.Year, DisplayDateInternal.Month, 1);
+                        DateTime? selectedDate = new DateTime(DisplayDateInternal.Year, DisplayDateInternal.Month, 1);
 
-                            if (DateTimeHelper.CompareYearMonth(DateTime.MaxValue, selectedDate.Value) > 0)
-                            {
-                                // since DisplayDate is not equal to
-                                // DateTime.MaxValue we are sure selectedDate is\
-                                // not null
-                                selectedDate = DateTimeHelper.AddMonths(selectedDate.Value, 1).Value;
-                                selectedDate = DateTimeHelper.AddDays(selectedDate.Value, -1).Value;
-                            }
-                            else
-                            {
-                                selectedDate = DateTime.MaxValue;
-                            }
-                            ProcessSelection(shift, selectedDate, null);
+                        if (DateTimeHelper.CompareYearMonth(DateTime.MaxValue, selectedDate.Value) > 0)
+                        {
+                            // since DisplayDate is not equal to
+                            // DateTime.MaxValue we are sure selectedDate is\
+                            // not null
+                            selectedDate = DateTimeHelper.AddMonths(selectedDate.Value, 1)!.Value;
+                            selectedDate = DateTimeHelper.AddDays(selectedDate.Value, -1)!.Value;
                         }
+                        else
+                        {
+                            selectedDate = DateTime.MaxValue;
+                        }
+                        ProcessSelection(shift, selectedDate, null);
                         break;
                     }
                 case CalendarMode.Year:
@@ -1903,6 +2097,11 @@ namespace Avalonia.Controls
         }
         internal void ProcessPageDownKey(bool shift)
         {
+            if (!shift)
+            {
+                OnNextClick();
+                return;
+            }
             switch (DisplayMode)
             {
                 case CalendarMode.Month:
@@ -1927,6 +2126,11 @@ namespace Avalonia.Controls
         }
         internal void ProcessPageUpKey(bool shift)
         {
+            if (!shift)
+            {
+                OnPreviousClick();
+                return;
+            }
             switch (DisplayMode)
             {
                 case CalendarMode.Month:
@@ -1949,6 +2153,7 @@ namespace Avalonia.Controls
                     }
             }
         }
+
         private void Calendar_KeyUp(KeyEventArgs e)
         {
             if (!e.Handled && (e.Key == Key.LeftShift || e.Key == Key.RightShift))
@@ -1956,6 +2161,7 @@ namespace Avalonia.Controls
                 ProcessShiftKeyUp();
             }
         }
+
         internal void ProcessShiftKeyUp()
         {
             if (_isShiftPressed && (SelectionMode == CalendarSelectionMode.SingleRange || SelectionMode == CalendarSelectionMode.MultipleRange))
@@ -1965,7 +2171,7 @@ namespace Avalonia.Controls
             }
         }
 
-        protected override void OnGotFocus(GotFocusEventArgs e)
+        protected override void OnGotFocus(FocusChangedEventArgs e)
         {
             base.OnGotFocus(e);
             HasFocusInternal = true;
@@ -1984,7 +2190,6 @@ namespace Avalonia.Controls
                             focusDate = DisplayDate;
                             LastSelectedDate = DisplayDate;
                         }
-                        Debug.Assert(focusDate != null, "focusDate should not be null!");
                         FocusButton = FindDayButtonFromDay(focusDate);
 
                         if (FocusButton != null)
@@ -2004,7 +2209,8 @@ namespace Avalonia.Controls
                     }
             }
         }
-        protected override void OnLostFocus(RoutedEventArgs e)
+
+        protected override void OnLostFocus(FocusChangedEventArgs e)
         {
             base.OnLostFocus(e);
             HasFocusInternal = false;
@@ -2030,6 +2236,7 @@ namespace Avalonia.Controls
                     }
             }
         }
+
         /// <summary>
         ///  Called when the IsEnabled property changes.
         /// </summary>
@@ -2039,44 +2246,46 @@ namespace Avalonia.Controls
             Debug.Assert(e.NewValue is bool, "NewValue should be a boolean!");
             bool isEnabled = (bool)e.NewValue;
 
-            if (MonthControl != null)
-            {
-                MonthControl.UpdateDisabled(isEnabled);
-            }
+            MonthControl?.UpdateDisabled(isEnabled);
         }
 
         static Calendar()
         {
-            IsEnabledProperty.Changed.AddClassHandler<Calendar>((x,e) => x.OnIsEnabledChanged(e));
-            FirstDayOfWeekProperty.Changed.AddClassHandler<Calendar>((x,e) => x.OnFirstDayOfWeekChanged(e));
-            IsTodayHighlightedProperty.Changed.AddClassHandler<Calendar>((x,e) => x.OnIsTodayHighlightedChanged(e));
-            DisplayModeProperty.Changed.AddClassHandler<Calendar>((x,e) => x.OnDisplayModePropertyChanged(e));
-            SelectionModeProperty.Changed.AddClassHandler<Calendar>((x,e) => x.OnSelectionModeChanged(e));
-            SelectedDateProperty.Changed.AddClassHandler<Calendar>((x,e) => x.OnSelectedDateChanged(e));
-            DisplayDateProperty.Changed.AddClassHandler<Calendar>((x,e) => x.OnDisplayDateChanged(e));
-            DisplayDateStartProperty.Changed.AddClassHandler<Calendar>((x,e) => x.OnDisplayDateStartChanged(e));
-            DisplayDateEndProperty.Changed.AddClassHandler<Calendar>((x,e) => x.OnDisplayDateEndChanged(e));
-            KeyDownEvent.AddClassHandler<Calendar>((x,e) => x.Calendar_KeyDown(e));
-            KeyUpEvent.AddClassHandler<Calendar>((x,e) => x.Calendar_KeyUp(e));
+            IsEnabledProperty.Changed.AddClassHandler<Calendar>((x, e) => x.OnIsEnabledChanged(e));
+            FirstDayOfWeekProperty.Changed.AddClassHandler<Calendar>((x, e) => x.OnFirstDayOfWeekChanged(e));
+            IsTodayHighlightedProperty.Changed.AddClassHandler<Calendar>((x, e) => x.OnIsTodayHighlightedChanged(e));
+            DisplayModeProperty.Changed.AddClassHandler<Calendar>((x, e) => x.OnDisplayModePropertyChanged(e));
+            SelectionModeProperty.Changed.AddClassHandler<Calendar>((x, e) => x.OnSelectionModeChanged(e));
+            AllowTapRangeSelectionProperty.Changed.AddClassHandler<Calendar>((x, e) => x.OnAllowTapRangeSelectionChanged(e));
+            SelectedDateProperty.Changed.AddClassHandler<Calendar>((x, e) => x.OnSelectedDateChanged(e));
+            DisplayDateProperty.Changed.AddClassHandler<Calendar>((x, e) => x.OnDisplayDateChanged(e));
+            DisplayDateStartProperty.Changed.AddClassHandler<Calendar>((x, e) => x.OnDisplayDateStartChanged(e));
+            DisplayDateEndProperty.Changed.AddClassHandler<Calendar>((x, e) => x.OnDisplayDateEndChanged(e));
+            IsWeekNumberVisibleProperty.Changed.AddClassHandler<Calendar>((x, _) => x.UpdateMonths());
+            WeekNumberRuleProperty.Changed.AddClassHandler<Calendar>((x, _) => x.UpdateMonths());
+            KeyDownEvent.AddClassHandler<Calendar>((x, e) => x.Calendar_KeyDown(e));
+            KeyUpEvent.AddClassHandler<Calendar>((x, e) => x.Calendar_KeyUp(e));
         }
 
         /// <summary>
         /// Initializes a new instance of the
-        /// <see cref="T:System.Windows.Controls.Calendar" /> class.
+        /// <see cref="T:Avalonia.Controls.Calendar" /> class.
         /// </summary>
         public Calendar()
         {
-            UpdateDisplayDate(this, this.DisplayDate, DateTime.MinValue);
+            SetCurrentValue(DisplayDateProperty, DateTime.Today);
+            UpdateDisplayDate(this, DisplayDate, DateTime.MinValue);
             BlackoutDates = new CalendarBlackoutDatesCollection(this);
             SelectedDates = new SelectedDatesCollection(this);
             RemovedItems = new Collection<DateTime>();
         }
 
-        private const string PART_ElementRoot = "Root";
-        private const string PART_ElementMonth = "CalendarItem";
+        private const string PART_ElementRoot = "PART_Root";
+        private const string PART_ElementMonth = "PART_CalendarItem";
+
         /// <summary>
         /// Builds the visual tree for the
-        /// <see cref="T:System.Windows.Controls.Calendar" /> when a new
+        /// <see cref="T:Avalonia.Controls.Calendar" /> when a new
         /// template is applied.
         /// </summary>
         protected override void OnApplyTemplate(TemplateAppliedEventArgs e)
@@ -2088,7 +2297,7 @@ namespace Avalonia.Controls
 
             if (Root != null)
             {
-                CalendarItem month = e.NameScope.Find<CalendarItem>(PART_ElementMonth);
+                CalendarItem? month = e.NameScope.Find<CalendarItem>(PART_ElementMonth);
 
                 if (month != null)
                 {
@@ -2097,5 +2306,6 @@ namespace Avalonia.Controls
             }
         }
 
+        protected override AutomationPeer OnCreateAutomationPeer() => new CalendarAutomationPeer(this);
     }
 }

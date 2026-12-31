@@ -1,14 +1,14 @@
 ﻿using System;
 using Avalonia.Controls.Primitives;
-
-#nullable enable
+using Avalonia.Metadata;
 
 namespace Avalonia.Controls.Diagnostics
 {
     /// <summary>
     /// Diagnostics interface to retrieve an associated <see cref="IPopupHost"/>.
     /// </summary>
-    public interface IPopupHostProvider
+    [NotClientImplementable]
+    internal interface IPopupHostProvider
     {
         /// <summary>
         /// The popup host.

@@ -1,18 +1,15 @@
 ﻿using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using Avalonia.MicroCom;
+using MicroCom.Runtime;
 
 namespace Avalonia.Win32.WinRT
 {
-    class WinRTInspectable : IInspectable, IMicroComShadowContainer
+    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)]
+    internal class WinRTInspectable : Avalonia.MicroCom.CallbackBase, IInspectable
     {
-        public virtual void Dispose()
-        {
-            
-        }
-
         public unsafe void GetIids(ulong* iidCount, Guid** iids)
         {
             var interfaces = GetType().GetInterfaces().Where(typeof(IUnknown).IsAssignableFrom)
@@ -24,15 +21,7 @@ namespace Avalonia.Win32.WinRT
             *iidCount = (ulong) interfaces.Length;
         }
 
-        public IntPtr RuntimeClassName => NativeWinRTMethods.WindowsCreateString(GetType().FullName);
+        public IntPtr RuntimeClassName => NativeWinRTMethods.WindowsCreateString(GetType().FullName!);
         public TrustLevel TrustLevel => TrustLevel.BaseTrust;
-        public MicroComShadow Shadow { get; set; }
-        public virtual void OnReferencedFromNative()
-        {
-        }
-
-        public virtual void OnUnreferencedFromNative()
-        {
-        }
     }
 }

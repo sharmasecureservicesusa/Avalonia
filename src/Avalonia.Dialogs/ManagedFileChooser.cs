@@ -1,29 +1,31 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
-using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Metadata;
 using Avalonia.Controls.Primitives;
+using Avalonia.Dialogs.Internal;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
-using Avalonia.Markup.Xaml;
 
 namespace Avalonia.Dialogs
 {
+    [TemplatePart("PART_QuickLinks", typeof(Control), IsRequired = true)]
+    [TemplatePart("PART_Files",      typeof(ListBox), IsRequired = true)]
     public class ManagedFileChooser : TemplatedControl
     {
-        private Control _quickLinksRoot;
-        private ListBox _filesView;
+        private Control? _quickLinksRoot;
+        private ListBox? _filesView;
 
         public ManagedFileChooser()
         {
             AddHandler(PointerPressedEvent, OnPointerPressed, RoutingStrategies.Tunnel);
         }
 
-        ManagedFileChooserViewModel Model => DataContext as ManagedFileChooserViewModel;
+        ManagedFileChooserViewModel? Model => DataContext as ManagedFileChooserViewModel;
 
-        private void OnPointerPressed(object sender, PointerPressedEventArgs e)
+        private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
         {
             var model = (e.Source as StyledElement)?.DataContext as ManagedFileChooserItemViewModel;
 
@@ -35,6 +37,7 @@ namespace Avalonia.Dialogs
             if (_quickLinksRoot != null)
             {
                 var isQuickLink = _quickLinksRoot.IsLogicalAncestorOf(e.Source as Control);
+
                 if (e.ClickCount == 2 || isQuickLink)
                 {
                     if (model.ItemType == ManagedFileChooserItemType.File)
@@ -88,8 +91,8 @@ namespace Avalonia.Dialogs
 
         protected override void OnApplyTemplate(TemplateAppliedEventArgs e)
         {
-            _quickLinksRoot = e.NameScope.Get<Control>("QuickLinks");
-            _filesView = e.NameScope.Get<ListBox>("Files");
+            _quickLinksRoot = e.NameScope.Get<Control>("PART_QuickLinks");
+            _filesView = e.NameScope.Get<ListBox>("PART_Files");
         }
     }
 }

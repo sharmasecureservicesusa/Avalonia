@@ -1,9 +1,7 @@
 ﻿using System;
+using System.Buffers;
 using System.Collections.Generic;
-using System.Reactive;
-using System.Reactive.Disposables;
 using System.Threading;
-using Avalonia.Threading;
 
 namespace Avalonia.Reactive
 {
@@ -12,19 +10,22 @@ namespace Avalonia.Reactive
     /// </summary>
     /// <typeparam name="T">The observable type.</typeparam>
     /// <remarks>
-    /// <see cref="ObservableBase{T}"/> is rather heavyweight in terms of allocations and memory
+    /// ObservableBase{T} is rather heavyweight in terms of allocations and memory
     /// usage. This class provides a more lightweight base for some internal observable types
     /// in the Avalonia framework.
     /// </remarks>
-    public abstract class LightweightObservableBase<T> : IObservable<T>
+    internal abstract class LightweightObservableBase<T> : IObservable<T>
     {
-        private Exception _error;
-        private List<IObserver<T>> _observers = new List<IObserver<T>>();
+        private Exception? _error;
+        private List<IObserver<T>>? _observers = new List<IObserver<T>>();
+
+        public bool HasObservers => _observers?.Count > 0;
 
         public IDisposable Subscribe(IObserver<T> observer)
         {
-            Contract.Requires<ArgumentNullException>(observer != null);
-            Dispatcher.UIThread.VerifyAccess();
+            _ = observer ?? throw new ArgumentNullException(nameof(observer));
+
+            //Dispatcher.UIThread.VerifyAccess();
 
             var first = false;
 
@@ -91,9 +92,9 @@ namespace Avalonia.Reactive
 
         sealed class RemoveObserver : IDisposable
         {
-            LightweightObservableBase<T> _parent;
+            LightweightObservableBase<T>? _parent;
 
-            IObserver<T> _observer;
+            IObserver<T>? _observer;
 
             public RemoveObserver(LightweightObservableBase<T> parent, IObserver<T> observer)
             {
@@ -104,7 +105,7 @@ namespace Avalonia.Reactive
             public void Dispose()
             {
                 var observer = _observer;
-                Interlocked.Exchange(ref _parent, null)?.Remove(observer);
+                Interlocked.Exchange(ref _parent, null)?.Remove(observer!);
                 _observer = null;
             }
         }
@@ -114,35 +115,64 @@ namespace Avalonia.Reactive
 
         protected void PublishNext(T value)
         {
-            if (Volatile.Read(ref _observers) != null)
+            if (Volatile.Read(ref _observers) is { Count: > 0 })
             {
-                IObserver<T>[] observers = null;
-                IObserver<T> singleObserver = null;
+                IObserver<T>[]? observers = null;
+                int count = 0;
+
+                // Optimize for the common case of 1/2/3 observers.
+                IObserver<T>? observer0 = null;
+                IObserver<T>? observer1 = null;
+                IObserver<T>? observer2 = null;
                 lock (this)
                 {
                     if (_observers == null)
                     {
                         return;
                     }
-                    if (_observers.Count == 1)
+
+                    count = _observers.Count;
+                    switch (count)
                     {
-                        singleObserver = _observers[0];
-                    }
-                    else
-                    {
-                        observers = _observers.ToArray();
+                        case 3:
+                            observer0 = _observers[0];
+                            observer1 = _observers[1];
+                            observer2 = _observers[2];
+                            break;
+                        case 2:
+                            observer0 = _observers[0];
+                            observer1 = _observers[1];
+                            break;
+                        case 1:
+                            observer0 = _observers[0];
+                            break;
+                        case 0:
+                            return;
+                        default:
+                        {
+                            observers = ArrayPool<IObserver<T>>.Shared.Rent(count);
+                            _observers.CopyTo(observers);
+                            break;
+                        }
                     }
                 }
-                if (singleObserver != null)
+
+                if (observer0 != null)
                 {
-                    singleObserver.OnNext(value);
+                    observer0.OnNext(value);
+                    observer1?.OnNext(value);
+                    observer2?.OnNext(value);
                 }
-                else
+                else if (observers != null)
                 {
-                    foreach (var observer in observers)
+                    for(int i = 0; i < count; i++)
                     {
-                        observer.OnNext(value);
+                        observers[i].OnNext(value);
+                        // Avoid memory leak by clearing the reference.
+                        observers[i] = null!;
                     }
+
+                    ArrayPool<IObserver<T>>.Shared.Return(observers);
                 }
             }
         }

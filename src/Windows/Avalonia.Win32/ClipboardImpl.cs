@@ -1,21 +1,34 @@
 using System;
-using System.Linq;
-using System.Reactive.Disposables;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
+using Avalonia.Logging;
+using Avalonia.Reactive;
 using Avalonia.Threading;
 using Avalonia.Win32.Interop;
+using MicroCom.Runtime;
 
 namespace Avalonia.Win32
 {
-    internal class ClipboardImpl : IClipboard
+    internal sealed class ClipboardImpl : IOwnedClipboardImpl, IFlushableClipboardImpl
     {
         private const int OleRetryCount = 10;
         private const int OleRetryDelay = 100;
 
-        private async Task<IDisposable> OpenClipboard()
+        private DataTransferToOleDataObjectWrapper? _lastStoredDataObject;
+        // We can't currently rely on GetNativeIntPtr due to a bug in MicroCom 0.11, so we store the raw CCW reference instead
+        private IntPtr _lastStoredDataObjectIntPtr;
+
+        /// <summary>
+        /// The amount of time in milliseconds to sleep before flushing the clipboard after a set.
+        /// </summary>
+        /// <remarks>
+        /// This is mitigation for clipboard listener issues.
+        /// </remarks>
+        private const int OleFlushDelay = 10;
+
+        private static async Task<IDisposable> OpenClipboardAsync()
         {
             var i = OleRetryCount;
 
@@ -29,73 +42,56 @@ namespace Avalonia.Win32
             return Disposable.Create(() => UnmanagedMethods.CloseClipboard());
         }
 
-        public async Task<string> GetTextAsync()
-        {
-            using(await OpenClipboard())
-            {
-                IntPtr hText = UnmanagedMethods.GetClipboardData(UnmanagedMethods.ClipboardFormat.CF_UNICODETEXT);
-                if (hText == IntPtr.Zero)
-                {
-                    return null;
-                }
-
-                var pText = UnmanagedMethods.GlobalLock(hText);
-                if (pText == IntPtr.Zero)
-                {
-                    return null;
-                }
-
-                var rv = Marshal.PtrToStringUni(pText);
-                UnmanagedMethods.GlobalUnlock(hText);
-                return rv;
-            }
-        }
-
-        public async Task SetTextAsync(string text)
-        {
-            if (text == null)
-            {
-                throw new ArgumentNullException(nameof(text));
-            }
-
-            using(await OpenClipboard())
-            {
-                UnmanagedMethods.EmptyClipboard();
-
-                var hGlobal = Marshal.StringToHGlobalUni(text);
-                UnmanagedMethods.SetClipboardData(UnmanagedMethods.ClipboardFormat.CF_UNICODETEXT, hGlobal);
-            }
-        }
-
         public async Task ClearAsync()
         {
-            using(await OpenClipboard())
+            using (await OpenClipboardAsync())
             {
                 UnmanagedMethods.EmptyClipboard();
+                ClearLastStoredObject();
             }
         }
 
-        public async Task SetDataObjectAsync(IDataObject data)
+        private void ClearLastStoredObject()
+        {
+            _lastStoredDataObject = null;
+            _lastStoredDataObjectIntPtr = IntPtr.Zero;
+        }
+
+        public async Task SetDataAsync(IAsyncDataTransfer dataTransfer)
         {
             Dispatcher.UIThread.VerifyAccess();
-            var wrapper = new DataObject(data);
+
+            using var wrapper = new DataTransferToOleDataObjectWrapper(
+                dataTransfer.ToSynchronous(LogArea.Win32Platform));
             var i = OleRetryCount;
 
             while (true)
             {
-                var hr = UnmanagedMethods.OleSetClipboard(wrapper);
+                var ptr = wrapper.GetNativeIntPtr<Win32Com.IDataObject>();
+                var hr = UnmanagedMethods.OleSetClipboard(ptr);
 
                 if (hr == 0)
+                {
+                    _lastStoredDataObject = wrapper;
+                    // TODO: Replace with GetNativeIntPtr in TryGetInProcessDataObjectAsync
+                    // once MicroCom is fixed
+                    _lastStoredDataObjectIntPtr = ptr;
+                    wrapper.OnDestroyed += delegate
+                    {
+                        if (_lastStoredDataObjectIntPtr == ptr)
+                            ClearLastStoredObject();
+                    };
                     break;
+                }
 
                 if (--i == 0)
                     Marshal.ThrowExceptionForHR(hr);
-                
+
                 await Task.Delay(OleRetryDelay);
             }
         }
 
-        public async Task<string[]> GetFormatsAsync()
+        public async Task<IAsyncDataTransfer?> TryGetDataAsync()
         {
             Dispatcher.UIThread.VerifyAccess();
             var i = OleRetryCount;
@@ -106,10 +102,16 @@ namespace Avalonia.Win32
 
                 if (hr == 0)
                 {
-                    var wrapper = new OleDataObject(dataObject);
-                    var formats = wrapper.GetDataFormats().ToArray();
-                    Marshal.ReleaseComObject(dataObject);
-                    return formats;
+                    using var proxy = MicroComRuntime.CreateProxyFor<Win32Com.IDataObject>(dataObject, true);
+                    var wrapper = new OleDataObjectToDataTransferWrapper(proxy);
+
+                    if (wrapper.Formats.Length == 0)
+                    {
+                        wrapper.Dispose();
+                        return null;
+                    }
+
+                    return wrapper;
                 }
 
                 if (--i == 0)
@@ -119,25 +121,40 @@ namespace Avalonia.Win32
             }
         }
 
-        public async Task<object> GetDataAsync(string format)
+        public Task<bool> IsCurrentOwnerAsync()
         {
-            Dispatcher.UIThread.VerifyAccess();
-            var i = OleRetryCount;
+            var isCurrent =
+                _lastStoredDataObject is { IsDisposed: false } &&
+                _lastStoredDataObjectIntPtr != IntPtr.Zero &&
+                UnmanagedMethods.OleIsCurrentClipboard(_lastStoredDataObjectIntPtr) == (int)UnmanagedMethods.HRESULT.S_OK;
+
+            if (!isCurrent)
+                ClearLastStoredObject();
+
+            return Task.FromResult(isCurrent);
+        }
+
+        public async Task FlushAsync()
+        {
+            await Task.Delay(OleFlushDelay);
+
+            // Retry OLE operations several times as mitigation for clipboard locking issues in TS sessions.
+
+            int i = OleRetryCount;
 
             while (true)
             {
-                var hr = UnmanagedMethods.OleGetClipboard(out var dataObject);
+                var hr = UnmanagedMethods.OleFlushClipboard();
 
                 if (hr == 0)
                 {
-                    var wrapper = new OleDataObject(dataObject);
-                    var rv = wrapper.Get(format);
-                    Marshal.ReleaseComObject(dataObject);
-                    return rv;
+                    break;
                 }
 
                 if (--i == 0)
+                {
                     Marshal.ThrowExceptionForHR(hr);
+                }
 
                 await Task.Delay(OleRetryDelay);
             }

@@ -1,5 +1,6 @@
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Templates;
+using Avalonia.Styling;
 using Avalonia.UnitTests;
 using Xunit;
 
@@ -8,7 +9,7 @@ namespace Avalonia.Controls.UnitTests.Presenters
     /// <summary>
     /// Tests for ContentControls that are not attached to a logical tree.
     /// </summary>
-    public class ContentPresenterTests_Unrooted
+    public class ContentPresenterTests_Unrooted : ScopedTestBase
     {
         [Fact]
         public void Setting_Content_To_Control_Should_Not_Set_Child_Unless_UpdateChild_Called()
@@ -110,7 +111,7 @@ namespace Avalonia.Controls.UnitTests.Presenters
             target.UpdateChild();
 
             // InheritanceParent is exposed via StylingParent.
-            Assert.Same(logicalParent, ((IStyledElement)child).StylingParent);
+            Assert.Same(logicalParent, ((IStyleHost)child).StylingParent);
         }
     }
 }

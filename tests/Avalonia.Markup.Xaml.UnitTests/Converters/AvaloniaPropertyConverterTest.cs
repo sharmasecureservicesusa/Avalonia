@@ -1,22 +1,19 @@
-using System;
-using Moq;
-using Avalonia.Collections;
-using Avalonia.Markup.Xaml.Converters;
-using Avalonia.Styling;
-using Xunit;
 using System.ComponentModel;
+using Avalonia.Markup.Xaml.Converters;
 using Avalonia.Markup.Xaml.XamlIl.Runtime;
-using System.Collections.Generic;
+using Avalonia.Styling;
+using Moq;
+using Xunit;
 
 namespace Avalonia.Markup.Xaml.UnitTests.Converters
 {
-    public class AvaloniaPropertyConverterTest
+    public class AvaloniaPropertyConverterTest : XamlTestBase
     {
         public AvaloniaPropertyConverterTest()
         {
             // Ensure properties are registered.
-            var foo = Class1.FooProperty;
-            var attached = AttachedOwner.AttachedProperty;
+            _ = Class1.FooProperty;
+            _ = AttachedOwner.AttachedProperty;
         }
 
         [Fact]
@@ -88,8 +85,8 @@ namespace Avalonia.Markup.Xaml.UnitTests.Converters
         }
 
 
-        
-        private ITypeDescriptorContext CreateContext(Style style = null)
+
+        private ITypeDescriptorContext CreateContext(Style? style = null)
         {
             var tdMock = new Mock<ITypeDescriptorContext>();
             var tr = new Mock<IXamlTypeResolver>();
@@ -102,8 +99,8 @@ namespace Avalonia.Markup.Xaml.UnitTests.Converters
                 .Returns(ps.Object);
 
             ps.SetupGet(v => v.Parents)
-                .Returns(new object[] {style});
-            
+                .Returns(style is null? [] : [style]);
+
             tr.Setup(v => v.Resolve(nameof(Class1)))
                 .Returns(typeof(Class1));
             tr.Setup(v => v.Resolve(nameof(AttachedOwner)))
@@ -112,50 +109,10 @@ namespace Avalonia.Markup.Xaml.UnitTests.Converters
             return tdMock.Object;
         }
 
-        private class Class1 : AvaloniaObject, IStyleable
+        private class Class1 : StyledElement
         {
             public static readonly StyledProperty<string> FooProperty =
                 AvaloniaProperty.Register<Class1, string>("Foo");
-
-            public IAvaloniaReadOnlyList<string> Classes
-            {
-                get { throw new NotImplementedException(); }
-            }
-
-            public string Name
-            {
-                get { throw new NotImplementedException(); }
-            }
-
-            public Type StyleKey
-            {
-                get { throw new NotImplementedException(); }
-            }
-
-            public ITemplatedControl TemplatedParent
-            {
-                get { throw new NotImplementedException(); }
-            }
-
-            public void DetachStyles()
-            {
-                throw new NotImplementedException();
-            }
-
-            public void DetachStyles(IReadOnlyList<IStyle> styles)
-            {
-                throw new NotImplementedException();
-            }
-
-            public void InvalidateStyles()
-            {
-                throw new NotImplementedException();
-            }
-
-            public void StyleApplied(IStyleInstance instance)
-            {
-                throw new NotImplementedException();
-            }
         }
 
         private class AttachedOwner

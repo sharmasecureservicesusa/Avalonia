@@ -17,14 +17,6 @@ namespace Avalonia.Skia.Helpers
         {
             var colorType = format?.ToSkColorType() ?? SKImageInfo.PlatformColorType;
 
-            // TODO: This looks like some leftover hack
-            var runtimePlatform = AvaloniaLocator.Current?.GetService<IRuntimePlatform>();
-            var runtime = runtimePlatform?.GetRuntimeInfo();
-
-            if (runtime?.IsDesktop == true && runtime.Value.OperatingSystem == OperatingSystemType.Linux)
-            {
-                colorType = SKColorType.Bgra8888;
-            }
 
             return colorType;
         }

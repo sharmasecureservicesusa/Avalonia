@@ -1,37 +1,53 @@
 using System;
 using System.Collections.Generic;
-using System.Reactive.Disposables;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls.Primitives.PopupPositioning;
+using Avalonia.Diagnostics;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Metadata;
 using Avalonia.Platform;
 using Avalonia.Styling;
 using Avalonia.VisualTree;
-using JetBrains.Annotations;
 
 namespace Avalonia.Controls.Primitives
 {
     /// <summary>
     /// The root window of a <see cref="Popup"/>.
     /// </summary>
-    public sealed class PopupRoot : WindowBase, IInteractive, IHostedVisualTreeRoot, IDisposable, IStyleHost, IPopupHost
+    public sealed class PopupRoot : WindowBase, IHostedVisualTreeRoot, IDisposable, IStyleHost, IPopupHost
     {
-        private readonly TopLevel _parent;
-        private PopupPositionerParameters _positionerParameters;        
+        /// <summary>
+        /// Defines the <see cref="Transform"/> property.
+        /// </summary>
+        public static readonly StyledProperty<Transform?> TransformProperty =
+            AvaloniaProperty.Register<PopupRoot, Transform?>(nameof(Transform));
+
+        /// <summary>
+        /// Defines the <see cref="WindowManagerAddShadowHint"/> property.
+        /// </summary>
+        public static readonly StyledProperty<bool> WindowManagerAddShadowHintProperty =
+            Popup.WindowManagerAddShadowHintProperty.AddOwner<PopupRoot>();
+
+        private PopupPositionRequest? _popupPositionRequest;
+        private Size _popupSize;
+        private Thickness _childMargin;
+        private bool _needsUpdate;
 
         /// <summary>
         /// Initializes static members of the <see cref="PopupRoot"/> class.
         /// </summary>
         static PopupRoot()
         {
-            BackgroundProperty.OverrideDefaultValue(typeof(PopupRoot), Brushes.White);            
+            BackgroundProperty.OverrideDefaultValue(typeof(PopupRoot), Brushes.White);
         }
 
         /// <summary>
         /// Initializes a new instance of the <see cref="PopupRoot"/> class.
         /// </summary>
         public PopupRoot(TopLevel parent, IPopupImpl impl)
-            : this(parent, impl,null)
+            : this(parent, impl, null)
         {
         }
 
@@ -43,17 +59,36 @@ namespace Avalonia.Controls.Primitives
         /// <param name="dependencyResolver">
         /// The dependency resolver to use. If null the default dependency resolver will be used.
         /// </param>
-        public PopupRoot(TopLevel parent, IPopupImpl impl, IAvaloniaDependencyResolver dependencyResolver)
+        public PopupRoot(TopLevel parent, IPopupImpl impl, IAvaloniaDependencyResolver? dependencyResolver)
             : base(impl, dependencyResolver)
         {
-            _parent = parent;
+            ParentTopLevel = parent;
+            impl.SetWindowManagerAddShadowHint(WindowManagerAddShadowHint);
+            impl.SetHitTestVisible(IsHitTestVisible);
         }
 
         /// <summary>
         /// Gets the platform-specific window implementation.
         /// </summary>
-        [CanBeNull]
-        public new IPopupImpl PlatformImpl => (IPopupImpl)base.PlatformImpl;               
+        public new IPopupImpl? PlatformImpl => (IPopupImpl?)base.PlatformImpl;
+
+        /// <summary>
+        /// Gets or sets a transform that will be applied to the popup.
+        /// </summary>
+        public Transform? Transform
+        {
+            get => GetValue(TransformProperty);
+            set => SetValue(TransformProperty, value);
+        }
+
+        /// <summary>
+        /// Gets or sets a hint to the window manager that a shadow should be added to the popup.
+        /// </summary>
+        public bool WindowManagerAddShadowHint
+        {
+            get => GetValue(WindowManagerAddShadowHintProperty);
+            set => SetValue(WindowManagerAddShadowHintProperty, value);
+        }
 
         /// <summary>
         /// Gets the parent control in the event route.
@@ -61,63 +96,81 @@ namespace Avalonia.Controls.Primitives
         /// <remarks>
         /// Popup events are passed to their parent window. This facilitates this.
         /// </remarks>
-        IInteractive IInteractive.InteractiveParent => Parent;
+        internal override Interactive? InteractiveParent => (Interactive?)Parent;
 
         /// <summary>
         /// Gets the control that is hosting the popup root.
         /// </summary>
-        IVisual IHostedVisualTreeRoot.Host => Parent;
+        Visual? IHostedVisualTreeRoot.Host
+        {
+            get
+            {
+                // If the parent is attached to a visual tree, then return that. However the parent
+                // will possibly be a standalone Popup (i.e. a Popup not attached to a visual tree,
+                // created by e.g. a ContextMenu): if this is the case, return the ParentTopLevel
+                // if set. This helps to allow the focus manager to restore the focus to the outer
+                // scope when the popup is closed.
+                var parentVisual = Parent as Visual;
+                if (parentVisual?.IsAttachedToVisualTree == true)
+                    return parentVisual;
+                return ParentTopLevel ?? parentVisual;
+            }
+        }
 
         /// <summary>
         /// Gets the styling parent of the popup root.
         /// </summary>
-        IStyleHost IStyleHost.StylingParent => Parent;
+        IStyleHost? IStyleHost.StylingParent => Parent;
+
+        public TopLevel ParentTopLevel { get; }
+
+        /// <summary>
+        /// Gets a value indicating whether the popup descends from the specified top-level,
+        /// either directly or through its chain of parent top-levels.
+        /// </summary>
+        /// <param name="topLevel">The top-level.</param>
+        internal bool IsDescendantOf(TopLevel topLevel)
+        {
+            for (var parent = ParentTopLevel; parent is not null; parent = (parent as PopupRoot)?.ParentTopLevel)
+            {
+                if (parent == topLevel)
+                    return true;
+            }
+
+            return false;
+        }
+
+        public override IReadOnlyList<Popup> OpenedPopups => (Parent as Popup)?.OpenedPopups ?? [];
 
         /// <inheritdoc/>
-        public void Dispose() => PlatformImpl?.Dispose();
+        public void Dispose()
+        {
+            PlatformImpl?.Dispose();
+            EnsureClosed();
+        }
 
         private void UpdatePosition()
         {
-            PlatformImpl?.PopupPositioner.Update(_positionerParameters);
-        }
-
-        public void ConfigurePosition(IVisual target, PlacementMode placement, Point offset,
-            PopupAnchor anchor = PopupAnchor.None,
-            PopupGravity gravity = PopupGravity.None,
-            PopupPositionerConstraintAdjustment constraintAdjustment = PopupPositionerConstraintAdjustment.All,
-            Rect? rect = null)
-        {
-            _positionerParameters.ConfigurePosition(_parent, target,
-                placement, offset, anchor, gravity, constraintAdjustment, rect);
-
-            if (_positionerParameters.Size != default)
-                UpdatePosition();
-        }
-
-        public void SetChild(IControl control) => Content = control;
-
-        IVisual IPopupHost.HostedVisualTreeRoot => this;
-        
-        public IDisposable BindConstraints(AvaloniaObject popup, StyledProperty<double> widthProperty, StyledProperty<double> minWidthProperty,
-            StyledProperty<double> maxWidthProperty, StyledProperty<double> heightProperty, StyledProperty<double> minHeightProperty,
-            StyledProperty<double> maxHeightProperty, StyledProperty<bool> topmostProperty)
-        {
-            var bindings = new List<IDisposable>();
-
-            void Bind(AvaloniaProperty what, AvaloniaProperty to) => bindings.Add(this.Bind(what, popup[~to]));
-            Bind(WidthProperty, widthProperty);
-            Bind(MinWidthProperty, minWidthProperty);
-            Bind(MaxWidthProperty, maxWidthProperty);
-            Bind(HeightProperty, heightProperty);
-            Bind(MinHeightProperty, minHeightProperty);
-            Bind(MaxHeightProperty, maxHeightProperty);
-            Bind(TopmostProperty, topmostProperty);
-            return Disposable.Create(() =>
+            if (_needsUpdate && _popupPositionRequest is not null)
             {
-                foreach (var x in bindings)
-                    x.Dispose();
-            });
+                _needsUpdate = false;
+                PlatformImpl?.PopupPositioner?
+                    .Update(ParentTopLevel, _popupPositionRequest, _popupSize, _childMargin, FlowDirection);
+            }
         }
+
+        void IPopupHost.ConfigurePosition(PopupPositionRequest request)
+        {
+            _popupPositionRequest = request;
+            _needsUpdate = true;
+            UpdatePosition();
+        }
+
+        public void SetChild(Control? control) => Content = control;
+
+        public void TakeFocus() => PlatformImpl?.TakeFocus();
+
+        Visual IPopupHost.HostedVisualTreeRoot => this;
 
         protected override Size MeasureOverride(Size availableSize)
         {
@@ -159,11 +212,53 @@ namespace Avalonia.Controls.Primitives
             return new Size(width, height);
         }
 
-        protected override sealed Size ArrangeSetBounds(Size size)
+        private protected sealed override Size ArrangeSetBounds(Size size)
         {
-            _positionerParameters.Size = size;
-            UpdatePosition();
+            var reposition = false;
+
+            var newMargin = Presenter?.Child?.Margin ?? default;
+            if (newMargin != _childMargin)
+            {
+                _childMargin = newMargin;
+                reposition = true;
+            }
+
+            if (_popupSize != size)
+            {
+                _popupSize = size;
+                reposition = true;
+            }
+
+            if (reposition)
+            {
+                _needsUpdate = true;
+                UpdatePosition();
+            }
+
             return ClientSize;
+        }
+
+        protected override AutomationPeer OnCreateAutomationPeer()
+        {
+            return new PopupRootAutomationPeer(this);
+        }
+
+        protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+        {
+            base.OnPropertyChanged(change);
+
+            if (change.Property == WindowManagerAddShadowHintProperty)
+            {
+                PlatformImpl?.SetWindowManagerAddShadowHint(change.GetNewValue<bool>());
+            }
+            else if (change.Property == TopmostProperty)
+            {
+                PlatformImpl?.SetTopmost(change.GetNewValue<bool>());
+            }
+            else if (change.Property == IsHitTestVisibleProperty)
+            {
+                PlatformImpl?.SetHitTestVisible(change.GetNewValue<bool>());
+            }
         }
     }
 }

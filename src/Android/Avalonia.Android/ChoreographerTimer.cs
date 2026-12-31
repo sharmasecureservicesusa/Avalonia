@@ -1,100 +1,137 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Reactive.Disposables;
-using System.Threading.Tasks;
-
-using Android.OS;
-using Android.Views;
-
+using System.Runtime.InteropServices;
+using System.Threading;
 using Avalonia.Rendering;
+using static Avalonia.Android.Platform.SkiaPlatform.AndroidFramebuffer;
 
-using Java.Lang;
+using Looper = Android.OS.Looper;
 
 namespace Avalonia.Android
 {
-    internal sealed class ChoreographerTimer : Java.Lang.Object, IRenderTimer, Choreographer.IFrameCallback
+    internal sealed class ChoreographerTimer : IRenderTimer
     {
-        private readonly object _lock = new object();
-
-        private readonly Thread _thread;
-        private readonly TaskCompletionSource<Choreographer> _choreographer = new TaskCompletionSource<Choreographer>();
-
-        private readonly ISet<AvaloniaView> _views = new HashSet<AvaloniaView>();
-
-        private Action<TimeSpan> _tick;
-        private int _count;
+        private readonly object _lock = new();
+        private readonly AutoResetEvent _event = new(false);
+        private readonly GCHandle _timerHandle;
+        private IntPtr _choreographer;
+        private Action<TimeSpan>? _tick;
+        private bool _pendingCallback;
+        private long _lastTime;
 
         public ChoreographerTimer()
         {
-            _thread = new Thread(Loop);
-            _thread.Start();
+            _timerHandle = GCHandle.Alloc(this);
+            new Thread(Loop)
+            {
+                Priority = ThreadPriority.AboveNormal,
+                Name = "Choreographer Thread"
+            }.Start();
+            new Thread(RenderLoop)
+            {
+                Priority = ThreadPriority.AboveNormal,
+                Name = "Render Thread"
+            }.Start();
         }
 
-        public event Action<TimeSpan> Tick
+        public bool RunsInBackground => true;
+
+        public Action<TimeSpan>? Tick
         {
-            add
+            get => _tick;
+            set
             {
-                lock (_lock)
-                {
-                    _tick += value;
-                    _count++;
-
-                    if (_count == 1)
-                    {
-                        _choreographer.Task.Result.PostFrameCallback(this);
-                    }
-                }
+                _tick = value;
+                PostFrameCallbackIfNeeded();
             }
-            remove
-            {
-                lock (_lock)
-                {
-                    _tick -= value;
-                    _count--;
-                }
-            }
-        }
-
-        internal IDisposable SubscribeView(AvaloniaView view)
-        {
-            lock (_lock)
-            {
-                _views.Add(view);
-
-                if (_views.Count == 1)
-                {
-                    _choreographer.Task.Result.PostFrameCallback(this);
-                }
-            }
-
-            return Disposable.Create(
-                () =>
-                {
-                    lock (_lock)
-                    {
-                        _views.Remove(view);
-                    }
-                }
-            );
         }
 
         private void Loop()
         {
             Looper.Prepare();
-            _choreographer.SetResult(Choreographer.Instance);
+            var choreographer = AChoreographer_getInstance();
+            lock (_lock)
+            {
+                _choreographer = choreographer;
+                PostFrameCallbackIfNeeded();
+            }
             Looper.Loop();
         }
 
-        public void DoFrame(long frameTimeNanos)
+        private void RenderLoop()
         {
-            _tick?.Invoke(TimeSpan.FromTicks(frameTimeNanos / 100));
+            while (true)
+            {
+                _event.WaitOne();
+                long time;
+                lock (_lock)
+                {
+                    time = _lastTime;
+                }
 
+                lock (AndroidPlatform.Instance.SharedRenderLock)
+                {
+                    _tick?.Invoke(TimeSpan.FromTicks(time / 100));
+                }
+            }
+        }
+
+        private void PostFrameCallbackIfNeeded()
+        {
             lock (_lock)
             {
-                if (_count > 0 && _views.Count > 0)
-                {
-                    Choreographer.Instance.PostFrameCallback(this);
-                }
+                if(_pendingCallback)
+                    return;
+                
+                if (_tick == null)
+                    return;
+
+                // Never wait for the instance here; Loop posts the first callback once it exists.
+                if (_choreographer == IntPtr.Zero)
+                    return;
+
+                _pendingCallback = true;
+                
+                PostFrameCallback(_choreographer, GCHandle.ToIntPtr(_timerHandle));
+            }
+        }
+
+        private void DoFrameCallback(long frameTimeNanos, IntPtr data)
+        {
+            lock (_lock)
+            {
+                _pendingCallback = false;
+                PostFrameCallbackIfNeeded();
+                _lastTime = frameTimeNanos;
+                _event.Set();
+            }
+        }
+
+        private static unsafe void PostFrameCallback(IntPtr choreographer, IntPtr data)
+        {
+            // AChoreographer_postFrameCallback is deprecated on 10.0+. 
+            if (OperatingSystem.IsAndroidVersionAtLeast(29))
+            {
+                AChoreographer_postFrameCallback64(choreographer, &FrameCallback64, data);
+            }
+            else
+            {
+                AChoreographer_postFrameCallback(choreographer, &FrameCallback, data);
+            }
+
+            return;
+
+            [UnmanagedCallersOnly]
+            static void FrameCallback(int frameTimeNanos, IntPtr data)
+            {
+                var timer = (ChoreographerTimer)GCHandle.FromIntPtr(data).Target!;
+                timer.DoFrameCallback(frameTimeNanos, data);
+            }
+
+            [UnmanagedCallersOnly]
+            static void FrameCallback64(long frameTimeNanos, IntPtr data)
+            {
+                var timer = (ChoreographerTimer)GCHandle.FromIntPtr(data).Target!;
+                timer.DoFrameCallback(frameTimeNanos, data);
             }
         }
     }

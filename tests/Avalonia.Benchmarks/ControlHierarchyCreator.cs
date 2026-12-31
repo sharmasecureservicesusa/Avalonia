@@ -5,7 +5,7 @@ namespace Avalonia.Benchmarks
 {
     internal class ControlHierarchyCreator
     {
-        public static List<Control> CreateChildren(List<Control> controls, IPanel parent, int childCount, int innerCount, int iterations)
+        public static List<Control> CreateChildren(List<Control> controls, Panel parent, int childCount, int innerCount, int iterations)
         {
             for (var i = 0; i < childCount; ++i)
             {
@@ -14,7 +14,7 @@ namespace Avalonia.Benchmarks
 
                 for (int j = 0; j < innerCount; ++j)
                 {
-                    var child = new Button();
+                    var child = new Button() { Width = 100, Height = 50 };
 
                     parent.Children.Add(child);
 

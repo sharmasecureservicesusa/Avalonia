@@ -1,87 +1,123 @@
 using System;
+using System.Threading;
 using Android.Content;
 using Android.Graphics;
-using Android.OS;
-using Android.Util;
+using Android.Runtime;
 using Android.Views;
+using Avalonia.Android.Platform.SkiaPlatform;
+using Avalonia.Logging;
 using Avalonia.Platform;
+using Java.Lang;
 
 namespace Avalonia.Android
 {
-    public abstract class InvalidationAwareSurfaceView : SurfaceView, ISurfaceHolderCallback, IPlatformHandle
+    internal abstract class InvalidationAwareSurfaceView : SurfaceView, ISurfaceHolderCallback2, INativePlatformHandleSurface
     {
-        bool _invalidateQueued;
-        readonly object _lock = new object();
-        private readonly Handler _handler;
-   
+        private IntPtr _nativeWindowHandle = IntPtr.Zero;
+        private PixelSize _size = new(1, 1);
+        private double _scaling = 1;
 
-        public InvalidationAwareSurfaceView(Context context) : base(context)
+        public event EventHandler? SurfaceWindowCreated;
+        public event EventHandler? SurfaceWindowDestroyed;
+
+        public PixelSize Size => _size;
+        public double Scaling => _scaling;
+
+        IntPtr IPlatformHandle.Handle => _nativeWindowHandle;
+        string IPlatformHandle.HandleDescriptor => "SurfaceView";
+
+        protected InvalidationAwareSurfaceView(Context context) : base(context)
         {
+            if (Holder is null)
+                throw new InvalidOperationException(
+                    "SurfaceView.Holder was not expected to be null during InvalidationAwareSurfaceView initialization.");
+
             Holder.AddCallback(this);
-            _handler = new Handler(context.MainLooper);
+            Holder.SetFormat(global::Android.Graphics.Format.Transparent);
         }
 
-        public override void Invalidate()
+        protected override void Dispose(bool disposing)
         {
-            lock (_lock)
+            if (disposing)
+                Holder?.RemoveCallback(this);
+
+            ReleaseNativeWindowHandle();
+            base.Dispose(disposing);
+        }
+
+        public virtual void SurfaceChanged(ISurfaceHolder holder, Format format, int width, int height)
+        {
+            Logger.TryGet(LogEventLevel.Verbose, LogArea.AndroidPlatform)?
+                .Log(this, $"InvalidationAwareSurfaceView Changed. Format:{format} Size:{width} x {height}");
+            lock (AndroidPlatform.Instance.SharedRenderLock)
             {
-                if(_invalidateQueued)
-                    return;
-                _handler.Post(() =>
-                {
-                    if (Holder.Surface?.IsValid != true)
-                        return;
-                    try
-                    {
-                        DoDraw();
-                    }
-                    catch (Exception e)
-                    {
-                        Log.WriteLine(LogPriority.Error, "Avalonia", e.ToString());
-                    }
-                });
+                CacheSurfaceProperties(holder);
             }
-        }
-
-        [Obsolete("deprecated")]
-        public override void Invalidate(global::Android.Graphics.Rect dirty)
-        {
-            Invalidate();
-        }
-
-        [Obsolete("deprecated")]
-        public override void Invalidate(int l, int t, int r, int b)
-        {
-            Invalidate();
-        }
-
-        public void SurfaceChanged(ISurfaceHolder holder, Format format, int width, int height)
-        {
-            Log.Info("AVALONIA", "Surface Changed");
-            DoDraw();
         }
 
         public void SurfaceCreated(ISurfaceHolder holder)
         {
-            Log.Info("AVALONIA", "Surface Created");
-            DoDraw();
+            Logger.TryGet(LogEventLevel.Verbose, LogArea.AndroidPlatform)?
+                .Log(this, "InvalidationAwareSurfaceView Created");
+
+            lock (AndroidPlatform.Instance.SharedRenderLock)
+            {
+                CacheSurfaceProperties(holder);
+            }
+            SurfaceWindowCreated?.Invoke(this, EventArgs.Empty);
         }
 
         public void SurfaceDestroyed(ISurfaceHolder holder)
         {
-            Log.Info("AVALONIA", "Surface Destroyed");
-            
+            Logger.TryGet(LogEventLevel.Verbose, LogArea.AndroidPlatform)?
+                .Log(this, "InvalidationAwareSurfaceView Destroyed");
+            lock (AndroidPlatform.Instance.SharedRenderLock)
+            {
+                ReleaseNativeWindowHandle();
+                _size = new PixelSize(1, 1);
+            }
+            SurfaceWindowDestroyed?.Invoke(this, EventArgs.Empty);
         }
 
-        protected void DoDraw()
+        public virtual void SurfaceRedrawNeeded(ISurfaceHolder holder)
         {
-            lock (_lock)
-            {
-                _invalidateQueued = false;
-            }
-            Draw();
+            Logger.TryGet(LogEventLevel.Verbose, LogArea.AndroidPlatform)?
+                .Log(this, "InvalidationAwareSurfaceView RedrawNeeded");
         }
-        protected abstract void Draw();
-        public string HandleDescriptor => "SurfaceView";
+
+        public virtual void SurfaceRedrawNeededAsync(ISurfaceHolder holder, IRunnable drawingFinished)
+        {
+            Logger.TryGet(LogEventLevel.Verbose, LogArea.AndroidPlatform)?
+                .Log(this, "InvalidationAwareSurfaceView RedrawNeededAsync");
+        }
+
+        private void CacheSurfaceProperties(ISurfaceHolder holder)
+        {
+            var surface = holder?.Surface;
+            var newHandle = IntPtr.Zero;
+            if (surface?.Handle is { } handle)
+            {
+                newHandle = AndroidFramebuffer.ANativeWindow_fromSurface(JNIEnv.Handle, handle);
+            }
+
+            if (Interlocked.Exchange(ref _nativeWindowHandle, newHandle) is var oldHandle
+                && oldHandle != IntPtr.Zero)
+            {
+                AndroidFramebuffer.ANativeWindow_release(oldHandle);
+            }
+
+            var frame = holder?.SurfaceFrame;
+            _size = frame != null ? new PixelSize(frame.Width(), frame.Height()) : new PixelSize(1, 1);
+            _scaling = Resources?.DisplayMetrics?.Density ?? 1;
+        }
+
+        private void ReleaseNativeWindowHandle()
+        {
+            if (Interlocked.Exchange(ref _nativeWindowHandle, IntPtr.Zero) is var oldHandle
+                && oldHandle != IntPtr.Zero)
+            {
+                AndroidFramebuffer.ANativeWindow_release(oldHandle);
+            }
+        }
     }
 }

@@ -17,16 +17,30 @@ namespace Avalonia.Skia
         {
             SourceGeometry = source;
             Transform = transform;
+            var matrix = transform.ToSKMatrix();
 
-            var transformedPath = source.EffectivePath.Clone();
-            transformedPath.Transform(transform.ToSKMatrix());
+            var transformedPath = source.StrokePath.Clone();
+            if (transformedPath is not null)
+                transformedPath.Transform(matrix);
 
-            EffectivePath = transformedPath;
-            Bounds = transformedPath.TightBounds.ToAvaloniaRect();
+            StrokePath = CachePathBounds(transformedPath);
+            Bounds = transformedPath?.TightBounds.ToAvaloniaRect() ?? default;
+            
+            if (ReferenceEquals(source.StrokePath, source.FillPath))
+                FillPath = transformedPath;
+            else if (source.FillPath != null)
+            {
+                transformedPath = source.FillPath.Clone();
+                transformedPath.Transform(matrix);
+                FillPath = CachePathBounds(transformedPath);
+            }
         }
 
         /// <inheritdoc />
-        public override SKPath EffectivePath { get; }
+        public override SKPath? StrokePath { get; }
+        
+        /// <inheritdoc />
+        public override SKPath? FillPath { get; }
 
         /// <inheritdoc />
         public IGeometryImpl SourceGeometry { get; }

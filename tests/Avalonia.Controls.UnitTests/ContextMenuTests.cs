@@ -1,10 +1,10 @@
 ﻿using System;
-
+using System.Diagnostics.CodeAnalysis;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Markup.Xaml;
 using Avalonia.Platform;
-using Avalonia.Rendering;
+using Avalonia.Styling;
 using Avalonia.UnitTests;
 
 using Moq;
@@ -12,9 +12,9 @@ using Xunit;
 
 namespace Avalonia.Controls.UnitTests
 {
-    public class ContextMenuTests
+    public class ContextMenuTests : ScopedTestBase
     {
-        private Mock<IPopupImpl> popupImpl;
+        private Mock<IPopupImpl>? _popupImpl;
         private MouseTestHelper _mouse = new MouseTestHelper();
 
         [Fact]
@@ -29,12 +29,13 @@ namespace Avalonia.Controls.UnitTests
                 };
 
                 var window = new Window { Content = target };
+                window.ApplyStyling();
                 window.ApplyTemplate();
-                window.Presenter.ApplyTemplate();
+                window.Presenter!.ApplyTemplate();
 
                 int openedCount = 0;
 
-                sut.MenuOpened += (sender, args) =>
+                sut.Opened += (sender, args) =>
                 {
                     openedCount++;
                 };
@@ -61,8 +62,9 @@ namespace Avalonia.Controls.UnitTests
                 };
 
                 var window = new Window { Content = target };
+                window.ApplyStyling();
                 window.ApplyTemplate();
-                window.Presenter.ApplyTemplate();
+                window.Presenter!.ApplyTemplate();
 
                 target.RaiseEvent(new ContextRequestedEventArgs());
 
@@ -82,7 +84,7 @@ namespace Avalonia.Controls.UnitTests
                     ContextMenu = sut
                 };
                 var contextRequestedCount = 0;
-                target.AddHandler(Control.ContextRequestedEvent, (s, a) => contextRequestedCount++, Interactivity.RoutingStrategies.Tunnel);
+                target.AddHandler(InputElement.ContextRequestedEvent, (s, a) => contextRequestedCount++, Interactivity.RoutingStrategies.Tunnel);
 
                 var window = PreparedWindow(target);
                 window.Show();
@@ -130,12 +132,13 @@ namespace Avalonia.Controls.UnitTests
                 };
 
                 var window = new Window { Content = target };
+                window.ApplyStyling();
                 window.ApplyTemplate();
-                window.Presenter.ApplyTemplate();
+                window.Presenter!.ApplyTemplate();
 
                 int openedCount = 0;
 
-                sut.MenuOpened += (sender, args) =>
+                sut.Opened += (sender, args) =>
                 {
                     openedCount++;
                 };
@@ -158,12 +161,13 @@ namespace Avalonia.Controls.UnitTests
                 };
 
                 var window = new Window { Content = target };
+                window.ApplyStyling();
                 window.ApplyTemplate();
-                window.Presenter.ApplyTemplate();
+                window.Presenter!.ApplyTemplate();
 
                 bool opened = false;
 
-                sut.MenuOpened += (sender, args) =>
+                sut.Opened += (sender, args) =>
                 {
                     opened = true;
                 };
@@ -186,8 +190,9 @@ namespace Avalonia.Controls.UnitTests
                 };
 
                 var window = new Window { Content = target };
+                window.ApplyStyling();
                 window.ApplyTemplate();
-                window.Presenter.ApplyTemplate();
+                window.Presenter!.ApplyTemplate();
 
                 target.ContextMenu = null;
 
@@ -207,14 +212,15 @@ namespace Avalonia.Controls.UnitTests
                 };
 
                 var window = new Window { Content = target };
+                window.ApplyStyling();
                 window.ApplyTemplate();
-                window.Presenter.ApplyTemplate();
+                window.Presenter!.ApplyTemplate();
 
                 sut.Open(target);
 
                 int closedCount = 0;
 
-                sut.MenuClosed += (sender, args) =>
+                sut.Closed += (sender, args) =>
                 {
                     closedCount++;
                 };
@@ -230,8 +236,8 @@ namespace Avalonia.Controls.UnitTests
         {
             using (Application())
             {
-                popupImpl.Setup(x => x.Show(true, false)).Verifiable();
-                popupImpl.Setup(x => x.Hide()).Verifiable();
+                _popupImpl.Setup(x => x.Show(true, false)).Verifiable();
+                _popupImpl.Setup(x => x.Hide()).Verifiable();
 
                 var window = PreparedWindow();
                 window.Width = 100;
@@ -252,7 +258,7 @@ namespace Avalonia.Controls.UnitTests
                 var tracker = 0;
 
                 var c = new ContextMenu();
-                c.ContextMenuClosing += (s, e) =>
+                c.Closing += (s, e) =>
                 {
                     tracker++;
                     e.Cancel = true;
@@ -261,14 +267,15 @@ namespace Avalonia.Controls.UnitTests
                 c.Open(button);
 
                 var overlay = LightDismissOverlayLayer.GetLightDismissOverlayLayer(window);
+                Assert.NotNull(overlay);
                 _mouse.Down(overlay, MouseButton.Left, new Point(90, 90));
                 _mouse.Up(button, MouseButton.Left, new Point(90, 90));
 
                 Assert.Equal(1, tracker);
                 Assert.True(c.IsOpen);
 
-                popupImpl.Verify(x => x.Hide(), Times.Never);
-                popupImpl.Verify(x => x.Show(true, false), Times.Exactly(1));
+                _popupImpl.Verify(x => x.Hide(), Times.Never);
+                _popupImpl.Verify(x => x.Show(true, false), Times.Exactly(1));
             }
         }
 
@@ -277,8 +284,8 @@ namespace Avalonia.Controls.UnitTests
         {
             using (Application())
             {
-                popupImpl.Setup(x => x.Show(true, false)).Verifiable();
-                popupImpl.Setup(x => x.Hide()).Verifiable();
+                _popupImpl.Setup(x => x.Show(true, false)).Verifiable();
+                _popupImpl.Setup(x => x.Hide()).Verifiable();
 
                 var window = PreparedWindow();
                 window.Width = 100;
@@ -297,16 +304,17 @@ namespace Avalonia.Controls.UnitTests
                 window.Show();
 
                 var c = new ContextMenu();
-                c.PlacementMode = PlacementMode.Bottom;
+                c.Placement = PlacementMode.Bottom;
                 c.Open(button);
 
                 var overlay = LightDismissOverlayLayer.GetLightDismissOverlayLayer(window);
+                Assert.NotNull(overlay);
                 _mouse.Down(overlay, MouseButton.Left, new Point(90, 90));
                 _mouse.Up(button, MouseButton.Left, new Point(90, 90));
 
                 Assert.False(c.IsOpen);
-                popupImpl.Verify(x => x.Hide(), Times.Exactly(1));
-                popupImpl.Verify(x => x.Show(true, false), Times.Exactly(1));
+                _popupImpl.Verify(x => x.Hide(), Times.Exactly(1));
+                _popupImpl.Verify(x => x.Show(true, false), Times.Exactly(1));
             }
         }
 
@@ -315,8 +323,8 @@ namespace Avalonia.Controls.UnitTests
         {
             using (Application())
             {
-                popupImpl.Setup(x => x.Show(true, false)).Verifiable();
-                popupImpl.Setup(x => x.Hide()).Verifiable();
+                _popupImpl.Setup(x => x.Show(true, false)).Verifiable();
+                _popupImpl.Setup(x => x.Hide()).Verifiable();
 
                 var sut = new ContextMenu();
                 var target = new Panel
@@ -327,6 +335,7 @@ namespace Avalonia.Controls.UnitTests
                 var window = PreparedWindow(target);
                 window.Show();
                 var overlay = LightDismissOverlayLayer.GetLightDismissOverlayLayer(window);
+                Assert.NotNull(overlay);
 
                 _mouse.Click(target, MouseButton.Right);
 
@@ -336,8 +345,8 @@ namespace Avalonia.Controls.UnitTests
                 _mouse.Up(target);
 
                 Assert.False(sut.IsOpen);
-                popupImpl.Verify(x => x.Show(true, false), Times.Once);
-                popupImpl.Verify(x => x.Hide(), Times.Once);
+                _popupImpl.Verify(x => x.Show(true, false), Times.Once);
+                _popupImpl.Verify(x => x.Hide(), Times.Once);
             }
         }
 
@@ -346,8 +355,8 @@ namespace Avalonia.Controls.UnitTests
         {
             using (Application())
             {
-                popupImpl.Setup(x => x.Show(true, false)).Verifiable();
-                popupImpl.Setup(x => x.Hide()).Verifiable();
+                _popupImpl.Setup(x => x.Show(true, false)).Verifiable();
+                _popupImpl.Setup(x => x.Hide()).Verifiable();
 
                 var sut = new ContextMenu();
                 var target = new Panel
@@ -359,6 +368,7 @@ namespace Avalonia.Controls.UnitTests
                 window.Show();
 
                 var overlay = LightDismissOverlayLayer.GetLightDismissOverlayLayer(window);
+                Assert.NotNull(overlay);
 
                 _mouse.Click(target, MouseButton.Right);
                 Assert.True(sut.IsOpen);
@@ -367,8 +377,38 @@ namespace Avalonia.Controls.UnitTests
                 _mouse.Up(target, MouseButton.Right);
 
                 Assert.True(sut.IsOpen);
-                popupImpl.Verify(x => x.Hide(), Times.Once);
-                popupImpl.Verify(x => x.Show(true, false), Times.Exactly(2));
+                _popupImpl.Verify(x => x.Hide(), Times.Once);
+                _popupImpl.Verify(x => x.Show(true, false), Times.Exactly(2));
+            }
+        }
+
+        [Fact]
+        public void ContextMenu_With_Pointer_Placement_Resizes_When_Items_Are_Added()
+        {
+            using (Application())
+            {
+                var sut = new ContextMenu();
+                sut.Items.Add(new MenuItem { Header = "One" });
+                var target = new Panel
+                {
+                    ContextMenu = sut
+                };
+
+                var window = PreparedWindow(target);
+                window.Show();
+
+                _mouse.Click(target, MouseButton.Right);
+
+                Assert.True(sut.IsOpen);
+                var popupRoot = Assert.IsType<PopupRoot>(TopLevel.GetTopLevel(sut));
+                var initialSize = popupRoot.ClientSize;
+
+                sut.Items.Add(new MenuItem { Header = "Two" });
+                sut.Items.Add(new MenuItem { Header = "Three" });
+                popupRoot.UpdateLayout();
+
+                Assert.True(popupRoot.DesiredSize.Height > initialSize.Height);
+                Assert.Equal(popupRoot.DesiredSize.Height, popupRoot.ClientSize.Height);
             }
         }
         
@@ -390,9 +430,10 @@ namespace Avalonia.Controls.UnitTests
 
                 var sp = new StackPanel { Children = { target1, target2 } };
                 var window = new Window { Content = sp };
-                
+
+                window.ApplyStyling();
                 window.ApplyTemplate();
-                window.Presenter.ApplyTemplate();
+                window.Presenter!.ApplyTemplate();
 
                 _mouse.Click(target1, MouseButton.Right);
 
@@ -413,7 +454,7 @@ namespace Avalonia.Controls.UnitTests
         {
             using (Application())
             {
-                popupImpl.Setup(x => x.Show(true, false)).Verifiable();
+                _popupImpl.Setup(x => x.Show(true, false)).Verifiable();
 
                 bool eventCalled = false;
                 var sut = new ContextMenu();
@@ -423,13 +464,13 @@ namespace Avalonia.Controls.UnitTests
                 };
                 new Window { Content = target };
 
-                sut.ContextMenuOpening += (c, e) => { eventCalled = true; e.Cancel = true; };
+                sut.Opening += (c, e) => { eventCalled = true; e.Cancel = true; };
 
                 _mouse.Click(target, MouseButton.Right);
 
                 Assert.True(eventCalled);
                 Assert.False(sut.IsOpen);
-                popupImpl.Verify(x => x.Show(true, false), Times.Never);
+                _popupImpl.Verify(x => x.Show(true, false), Times.Never);
             }
         }
 
@@ -443,6 +484,27 @@ namespace Avalonia.Controls.UnitTests
 
                 control.ContextMenu = target;
                 control.ContextMenu = null;
+            }
+        }
+
+        [Fact]
+        public void Should_Reset_Popup_Parent_On_Target_Detached()
+        {
+            using (Application())
+            {
+                var userControl = new UserControl();
+                var window = PreparedWindow(userControl);
+                window.Show();
+                
+                var menu = new ContextMenu();
+                userControl.ContextMenu = menu;
+                menu.Open();
+                
+                var popup = Assert.IsType<Popup>(menu.Parent);
+                Assert.NotNull(popup.Parent);
+                
+                window.Content = null;
+                Assert.Null(popup.Parent);
             }
         }
 
@@ -467,8 +529,8 @@ namespace Avalonia.Controls.UnitTests
 </Window>";
 
                 var window = (Window)AvaloniaRuntimeXamlLoader.Load(xaml);
-                var target1 = window.Find<TextBlock>("target1");
-                var target2 = window.Find<TextBlock>("target2");
+                var target1 = window.Get<TextBlock>("target1");
+                var target2 = window.Get<TextBlock>("target2");
                 var mouse = new MouseTestHelper();
 
                 Assert.NotNull(target1.ContextMenu);
@@ -510,8 +572,8 @@ namespace Avalonia.Controls.UnitTests
 </Window>";
 
                 var window = (Window)AvaloniaRuntimeXamlLoader.Load(xaml);
-                var target1 = window.Find<TextBlock>("target1");
-                var target2 = window.Find<TextBlock>("target2");
+                var target1 = window.Get<TextBlock>("target1");
+                var target2 = window.Get<TextBlock>("target2");
                 var mouse = new MouseTestHelper();
 
                 Assert.NotNull(target1.ContextMenu);
@@ -533,8 +595,8 @@ namespace Avalonia.Controls.UnitTests
         {
             using (Application())
             {
-                popupImpl.Setup(x => x.Show(true, false)).Verifiable();
-                popupImpl.Setup(x => x.Hide()).Verifiable();
+                _popupImpl.Setup(x => x.Show(true, false)).Verifiable();
+                _popupImpl.Setup(x => x.Hide()).Verifiable();
 
                 bool eventCalled = false;
                 var sut = new ContextMenu();
@@ -545,8 +607,9 @@ namespace Avalonia.Controls.UnitTests
 
                 var window = PreparedWindow(target);
                 var overlay = LightDismissOverlayLayer.GetLightDismissOverlayLayer(window);
+                Assert.NotNull(overlay);
 
-                sut.ContextMenuClosing += (c, e) => { eventCalled = true; e.Cancel = true; };
+                sut.Closing += (c, e) => { eventCalled = true; e.Cancel = true; };
 
                 window.Show();
 
@@ -560,42 +623,123 @@ namespace Avalonia.Controls.UnitTests
                 Assert.True(eventCalled);
                 Assert.True(sut.IsOpen);
 
-                popupImpl.Verify(x => x.Show(true, false), Times.Once());
-                popupImpl.Verify(x => x.Hide(), Times.Never);
+                _popupImpl.Verify(x => x.Show(true, false), Times.Once());
+                _popupImpl.Verify(x => x.Hide(), Times.Never);
             }
         }
 
-        private Window PreparedWindow(object content = null)
+        [Fact]
+        public void Closing_Should_Restore_Focus()
         {
-            var renderer = new Mock<IRenderer>();
-            var platform = AvaloniaLocator.Current.GetService<IWindowingPlatform>();
+            using (Application())
+            {
+                _popupImpl.Setup(x => x.Show(true, false)).Verifiable();
+                _popupImpl.Setup(x => x.Hide()).Verifiable();
+
+                var item = new MenuItem();
+                var sut = new ContextMenu
+                {
+                    Items = { item }
+                };
+
+                var button = new Button();
+                var target = new Panel
+                {
+                    Children =
+                    {
+                        button,
+                    },
+                    ContextMenu = sut
+                };
+
+                var window = PreparedWindow(target);
+                var focusManager = Assert.IsType<FocusManager>(window.FocusManager);
+
+                // Show the window and focus the button.
+                window.Show();
+                button.Focus();
+                Assert.Same(button, focusManager.GetFocusedElement());
+
+                // Click to show the context menu.
+                _mouse.Click(target, MouseButton.Right);
+                Assert.True(sut.IsOpen);
+
+                // Hover over the context menu item: this should focus it.
+                _mouse.Enter(item);
+                Assert.Same(item, focusManager.GetFocusedElement());
+
+                // Click the menu item to close the menu.
+                _mouse.Click(item);
+                Assert.False(sut.IsOpen);
+
+                // Focus should be restored to the button.
+                Assert.Same(button, focusManager.GetFocusedElement());
+            }
+        }
+
+        [Fact]
+        public void Reopening_Uses_Popup_Style_Added_To_Ancestor_After_First_Opening()
+        {
+            using var app = Application();
+
+            var contextMenu = new ContextMenu();
+            var target = new Panel
+            {
+                ContextMenu = contextMenu
+            };
+
+            var window = PreparedWindow(target);
+            window.Show();
+
+            contextMenu.Open(target);
+            var popup = Assert.IsType<Popup>(contextMenu.Parent);
+            Assert.False(popup.Topmost);
+            contextMenu.Close();
+
+            window.Styles.Add(new Style(x => x.OfType<Popup>())
+            {
+                Setters = { new Setter(Popup.TopmostProperty, true) }
+            });
+
+            contextMenu.Open(target);
+
+            Assert.True(popup.Topmost);
+        }
+
+        private static Window PreparedWindow(object? content = null)
+        {
+            
+            var platform = AvaloniaLocator.Current.GetRequiredService<IWindowingPlatform>();
             var windowImpl = Mock.Get(platform.CreateWindow());
-            windowImpl.Setup(x => x.CreateRenderer(It.IsAny<IRenderRoot>())).Returns(renderer.Object);
+            windowImpl.Setup(x => x.Compositor).Returns(RendererMocks.CreateDummyCompositor());
 
             var w = new Window(windowImpl.Object) { Content = content };
+            w.ApplyStyling();
             w.ApplyTemplate();
-            w.Presenter.ApplyTemplate();
+            w.Presenter!.ApplyTemplate();
             return w;
         }
 
+        [MemberNotNull(nameof(_popupImpl))]
         private IDisposable Application()
         {
             var screen = new PixelRect(new PixelPoint(), new PixelSize(100, 100));
             var screenImpl = new Mock<IScreenImpl>();
             screenImpl.Setup(x => x.ScreenCount).Returns(1);
-            screenImpl.Setup(X => X.AllScreens).Returns( new[] { new Screen(1, screen, screen, true) });
+            screenImpl.Setup(X => X.AllScreens).Returns( new[] { new MockScreen(1, screen, screen, true) });
 
             var windowImpl = MockWindowingPlatform.CreateWindowMock();
-            popupImpl = MockWindowingPlatform.CreatePopupMock(windowImpl.Object);
-            popupImpl.SetupGet(x => x.RenderScaling).Returns(1);
-            windowImpl.Setup(x => x.CreatePopup()).Returns(popupImpl.Object);
+            _popupImpl = MockWindowingPlatform.CreatePopupMock(windowImpl.Object);
+            _popupImpl.SetupGet(x => x.RenderScaling).Returns(1);
+            windowImpl.Setup(x => x.CreatePopup()).Returns(_popupImpl.Object);
 
-            windowImpl.Setup(x => x.Screen).Returns(screenImpl.Object);
+            windowImpl.Setup(x => x.TryGetFeature(It.Is<Type>(t => t == typeof(IScreenImpl)))).Returns(screenImpl.Object);
 
             var services = TestServices.StyledWindow.With(
+                                        keyboardDevice: () => new KeyboardDevice(),
                                         inputManager: new InputManager(),
                                         windowImpl: windowImpl.Object,
-                                        windowingPlatform: new MockWindowingPlatform(() => windowImpl.Object, x => popupImpl.Object));
+                                        windowingPlatform: new MockWindowingPlatform(() => windowImpl.Object, x => _popupImpl.Object));
 
             return UnitTestApplication.Start(services);
         }

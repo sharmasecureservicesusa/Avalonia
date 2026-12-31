@@ -1,19 +1,16 @@
-﻿using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Markup.Xaml;
+﻿using Avalonia.Controls;
+using Avalonia.Interactivity;
 
 namespace ControlCatalog.Pages
 {
-    public class WindowCustomizationsPage : UserControl
+    public partial class WindowCustomizationsPage : ContentPage
     {
         public WindowCustomizationsPage()
         {
-            this.InitializeComponent();
+            InitializeComponent();
         }
 
-        private void InitializeComponent()
-        {
-            AvaloniaXamlLoader.Load(this);
-        }
+        private void OpenTrafficLightsPlaceholder(object? sender, RoutedEventArgs e) =>
+            new TrafficLightsPlaceholderWindow().Show();
     }
 }

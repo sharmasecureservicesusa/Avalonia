@@ -1,0 +1,5 @@
+<Project>
+  <PropertyGroup>
+    <AvaloniaAllowWebGl2 Condition="'$(AvaloniaAllowWebGl2)' == ''">true</AvaloniaAllowWebGl2>
+  </PropertyGroup>
+</Project>

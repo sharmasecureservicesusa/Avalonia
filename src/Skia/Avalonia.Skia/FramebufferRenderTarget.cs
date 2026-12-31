@@ -1,8 +1,8 @@
 ﻿using System;
-using System.Reactive.Disposables;
-using Avalonia.Controls.Platform.Surfaces;
+using System.Diagnostics.CodeAnalysis;
+using Avalonia.Reactive;
 using Avalonia.Platform;
-using Avalonia.Rendering;
+using Avalonia.Platform.Surfaces;
 using SkiaSharp;
 
 namespace Avalonia.Skia
@@ -12,37 +12,59 @@ namespace Avalonia.Skia
     /// </summary>
     internal class FramebufferRenderTarget : IRenderTarget
     {
-        private readonly IFramebufferPlatformSurface _platformSurface;
+        private readonly bool _useScaledDrawing;
         private SKImageInfo _currentImageInfo;
         private IntPtr _currentFramebufferAddress;
-        private SKSurface _framebufferSurface;
-        private PixelFormatConversionShim _conversionShim;
-        private IDisposable _preFramebufferCopyHandler;
+        private SKSurface? _framebufferSurface;
+        private PixelFormatConversionShim? _conversionShim;
+        private IDisposable? _preFramebufferCopyHandler;
+        private IFramebufferRenderTarget? _renderTarget;
+        private bool _hadConversionShim;
 
         /// <summary>
         /// Create new framebuffer render target using a target surface.
         /// </summary>
         /// <param name="platformSurface">Target surface.</param>
-        public FramebufferRenderTarget(IFramebufferPlatformSurface platformSurface)
+        /// <param name="useScaledDrawing">Tells the render target to scale to framebuffer dpi</param>
+        public FramebufferRenderTarget(IFramebufferPlatformSurface platformSurface, bool useScaledDrawing = false)
         {
-            _platformSurface = platformSurface;
+            _useScaledDrawing = useScaledDrawing;
+            _renderTarget = platformSurface.CreateFramebufferRenderTarget();
         }
 
         /// <inheritdoc />
         public void Dispose()
         {
+            _renderTarget?.Dispose();
+            _renderTarget = null;
             FreeSurface();
         }
 
-        /// <inheritdoc />
-        public IDrawingContextImpl CreateDrawingContext(IVisualBrushRenderer visualBrushRenderer)
+        public RenderTargetProperties Properties => new()
         {
-            var framebuffer = _platformSurface.Lock();
+            RetainsPreviousFrameContents = !_hadConversionShim
+                                           && _renderTarget?.RetainsFrameContents == true,
+            IsSuitableForDirectRendering = true
+        };
+
+        public PlatformRenderTargetState PlatformRenderTargetState =>
+            _renderTarget?.State ?? PlatformRenderTargetState.Disposed;
+
+        /// <inheritdoc />
+        public IDrawingContextImpl CreateDrawingContext(IRenderTarget.RenderTargetSceneInfo sceneInfo,
+            out RenderTargetDrawingContextProperties properties)
+        {
+            if (_renderTarget == null)
+                throw new ObjectDisposedException(nameof(FramebufferRenderTarget));
+            
+            var framebuffer = _renderTarget.Lock(sceneInfo, out var lockProperties);
+            
             var framebufferImageInfo = new SKImageInfo(framebuffer.Size.Width, framebuffer.Size.Height,
                 framebuffer.Format.ToSkColorType(),
-                framebuffer.Format == PixelFormat.Rgb565 ? SKAlphaType.Opaque : SKAlphaType.Premul);
+                framebuffer.AlphaFormat.ToSkAlphaType());
 
             CreateSurface(framebufferImageInfo, framebuffer);
+            _hadConversionShim |= _conversionShim != null;
 
             var canvas = _framebufferSurface.Canvas;
 
@@ -54,12 +76,17 @@ namespace Avalonia.Skia
             {
                 Surface = _framebufferSurface,
                 Dpi = framebuffer.Dpi,
-                VisualBrushRenderer = visualBrushRenderer,
-                DisableTextLcdRendering = true
+                ScaleDrawingToDpi = _useScaledDrawing
             };
 
+            properties = new()
+            {
+                PreviousFrameIsRetained = !_hadConversionShim && lockProperties.PreviousFrameIsRetained
+            };
+            
             return new DrawingContextImpl(createInfo, _preFramebufferCopyHandler, canvas, framebuffer);
         }
+        
 
         /// <summary>
         /// Check if two images info are compatible.
@@ -79,6 +106,7 @@ namespace Avalonia.Skia
         /// </summary>
         /// <param name="desiredImageInfo">Desired image info.</param>
         /// <param name="framebuffer">Backing framebuffer.</param>
+        [MemberNotNull(nameof(_framebufferSurface))]
         private void CreateSurface(SKImageInfo desiredImageInfo, ILockedFramebuffer framebuffer)
         {
             if (_framebufferSurface != null && AreImageInfosCompatible(_currentImageInfo, desiredImageInfo) && _currentFramebufferAddress == framebuffer.Address)
@@ -90,7 +118,16 @@ namespace Avalonia.Skia
             
             _currentFramebufferAddress = framebuffer.Address;
 
-            var surface = SKSurface.Create(desiredImageInfo, _currentFramebufferAddress, framebuffer.RowBytes);
+            // A surface with a width/height of 0 is invalid and can't be created
+            if (desiredImageInfo.Width <= 0 || desiredImageInfo.Height <= 0)
+            {
+                throw new ArgumentException(
+                    $"Unable to create a surface with size {desiredImageInfo.Width}x{desiredImageInfo.Height}",
+                    nameof(desiredImageInfo));
+            }
+
+            var surface = SKSurface.Create(desiredImageInfo, _currentFramebufferAddress, 
+                framebuffer.RowBytes, new SKSurfaceProperties(SKPixelGeometry.RgbHorizontal));
 
             // If surface cannot be created - try to create a compatibility shim first
             if (surface == null)
@@ -148,7 +185,7 @@ namespace Avalonia.Skia
                         $"Unable to create pixel format shim for conversion from {bitmapColorType} to {destinationInfo.ColorType}");
                 }
 
-                Surface = SKSurface.Create(_bitmap.Info, _bitmap.GetPixels(), _bitmap.RowBytes);
+                Surface = SKSurface.Create(_bitmap.Info, _bitmap.GetPixels(), _bitmap.RowBytes, new SKSurfaceProperties(SKPixelGeometry.RgbHorizontal));
 
                 if (Surface == null)
                 {

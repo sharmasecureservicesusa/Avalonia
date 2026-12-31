@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Media;
@@ -7,20 +9,22 @@ using Avalonia.Rendering;
 using Avalonia.Styling;
 using Avalonia.VisualTree;
 
-#nullable enable
-
 namespace Avalonia.Controls.Primitives
 {
     /// <summary>
     /// A layer that is used to dismiss a <see cref="Popup"/> when the user clicks outside.
     /// </summary>
-    public class LightDismissOverlayLayer : Border, ICustomHitTest
+    internal class LightDismissOverlayLayer : Border, ICustomHitTest
     {
-        public IInputElement? InputPassThroughElement { get; set; }
+        private readonly List<Registration> _registrations = [];
+        private bool _isHitTesting;
+
+        public IInputElement? InputPassThroughElement => _registrations.LastOrDefault()?.InputPassThroughElement;
 
         static LightDismissOverlayLayer()
         {
             BackgroundProperty.OverrideDefaultValue<LightDismissOverlayLayer>(Brushes.Transparent);
+            IsVisibleProperty.OverrideDefaultValue<LightDismissOverlayLayer>(false);
         }
 
         /// <summary>
@@ -28,7 +32,7 @@ namespace Avalonia.Controls.Primitives
         /// </summary>
         /// <param name="visual">The visual.</param>
         /// <returns>The light dismiss overlay, or null if none found.</returns>
-        public static LightDismissOverlayLayer? GetLightDismissOverlayLayer(IVisual visual)
+        public static LightDismissOverlayLayer? GetLightDismissOverlayLayer(Visual visual)
         {
             visual = visual ?? throw new ArgumentNullException(nameof(visual));
 
@@ -36,7 +40,7 @@ namespace Avalonia.Controls.Primitives
 
             if (visual is TopLevel topLevel)
             {
-                manager = topLevel.GetTemplateChildren()
+                manager = topLevel.GetTemplateDescendants()
                     .OfType<VisualLayerManager>()
                     .FirstOrDefault();
             }
@@ -48,19 +52,64 @@ namespace Avalonia.Controls.Primitives
             return manager?.LightDismissOverlayLayer;
         }
 
+        public IDisposable Register(IInputElement? inputPassThroughElement)
+        {
+            var registration = new Registration(this, inputPassThroughElement);
+            _registrations.Add(registration);
+            UpdateState();
+            return registration;
+        }
+
+        /// <inheritdoc />
         public bool HitTest(Point point)
         {
-            if (InputPassThroughElement is object)
+            if (InputPassThroughElement is Visual v
+                && VisualRoot is IInputElement ie
+                && this.TranslatePoint(point, VisualRoot) is { } rootPoint)
             {
-                var hit = VisualRoot.GetVisualAt(point, x => x != this);
+                // The hit test reaches the other LightDismissOverlayLayers: skip them to avoid infinite recursion
+                var wasHitTesting = _isHitTesting;
+                _isHitTesting = true;
 
-                if (hit is object)
+                try
                 {
-                    return !InputPassThroughElement.IsVisualAncestorOf(hit);
+                    if (ie.InputHitTest(rootPoint, static x => x is not LightDismissOverlayLayer { _isHitTesting: true }) is Visual hit)
+                    {
+                        return !v.IsVisualAncestorOf(hit);
+                    }
+                }
+                finally
+                {
+                    _isHitTesting = wasHitTesting;
                 }
             }
 
             return true;
+        }
+
+        private void Unregister(Registration registration)
+        {
+            _registrations.Remove(registration);
+            UpdateState();
+        }
+
+        private void UpdateState()
+        {
+            IsVisible = _registrations.Count > 0;
+        }
+
+        private sealed class Registration(LightDismissOverlayLayer owner, IInputElement? inputPassThroughElement) : IDisposable
+        {
+            private LightDismissOverlayLayer? _owner = owner;
+
+            public IInputElement? InputPassThroughElement { get; } = inputPassThroughElement;
+
+            public void Dispose()
+            {
+                var owner = _owner;
+                _owner = null;
+                owner?.Unregister(this);
+            }
         }
     }
 }

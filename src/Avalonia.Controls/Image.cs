@@ -1,9 +1,13 @@
+using System;
+using Avalonia.Automation;
+using Avalonia.Automation.Peers;
+using Avalonia.Controls.Automation.Peers;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Metadata;
 
 namespace Avalonia.Controls
-{   
+{
     /// <summary>
     /// Displays a <see cref="Bitmap"/> image.
     /// </summary>
@@ -12,8 +16,14 @@ namespace Avalonia.Controls
         /// <summary>
         /// Defines the <see cref="Source"/> property.
         /// </summary>
-        public static readonly StyledProperty<IImage> SourceProperty =
-            AvaloniaProperty.Register<Image, IImage>(nameof(Source));
+        public static readonly StyledProperty<IImage?> SourceProperty =
+            AvaloniaProperty.Register<Image, IImage?>(nameof(Source));
+
+        /// <summary>
+        /// Defines the <see cref="BlendMode"/> property.
+        /// </summary>
+        public static readonly StyledProperty<BitmapBlendingMode> BlendModeProperty =
+            AvaloniaProperty.Register<Image, BitmapBlendingMode>(nameof(BlendMode));
 
         /// <summary>
         /// Defines the <see cref="Stretch"/> property.
@@ -29,20 +39,33 @@ namespace Avalonia.Controls
                 nameof(StretchDirection),
                 StretchDirection.Both);
 
+        private Rect _currentDrawingBounds;
+        private bool _subscribedToDrawingImageSource;
+
         static Image()
         {
-            AffectsRender<Image>(SourceProperty, StretchProperty, StretchDirectionProperty);
+            AffectsRender<Image>(SourceProperty, StretchProperty, StretchDirectionProperty, BlendModeProperty);
             AffectsMeasure<Image>(SourceProperty, StretchProperty, StretchDirectionProperty);
+            AutomationProperties.ControlTypeOverrideProperty.OverrideDefaultValue<Image>(AutomationControlType.Image);
         }
 
         /// <summary>
         /// Gets or sets the image that will be displayed.
         /// </summary>
         [Content]
-        public IImage Source
+        public IImage? Source
         {
-            get { return GetValue(SourceProperty); }
-            set { SetValue(SourceProperty, value); }
+            get => GetValue(SourceProperty);
+            set => SetValue(SourceProperty, value);
+        }
+
+        /// <summary>
+        /// Gets or sets the blend mode for the image.
+        /// </summary>
+        public BitmapBlendingMode BlendMode
+        {
+            get => GetValue(BlendModeProperty);
+            set => SetValue(BlendModeProperty, value);
         }
 
         /// <summary>
@@ -50,8 +73,8 @@ namespace Avalonia.Controls
         /// </summary>
         public Stretch Stretch
         {
-            get { return GetValue(StretchProperty); }
-            set { SetValue(StretchProperty, value); }
+            get => GetValue(StretchProperty);
+            set => SetValue(StretchProperty, value);
         }
 
         /// <summary>
@@ -59,15 +82,18 @@ namespace Avalonia.Controls
         /// </summary>
         public StretchDirection StretchDirection
         {
-            get { return GetValue(StretchDirectionProperty); }
-            set { SetValue(StretchDirectionProperty, value); }
+            get => GetValue(StretchDirectionProperty);
+            set => SetValue(StretchDirectionProperty, value);
         }
+
+        /// <inheritdoc />
+        protected override bool BypassFlowDirectionPolicies => true;
 
         /// <summary>
         /// Renders the control.
         /// </summary>
         /// <param name="context">The drawing context.</param>
-        public override void Render(DrawingContext context)
+        public sealed override void Render(DrawingContext context)
         {
             var source = Source;
 
@@ -84,9 +110,10 @@ namespace Avalonia.Controls
                 Rect sourceRect = new Rect(sourceSize)
                     .CenterRect(new Rect(destRect.Size / scale));
 
-                var interpolationMode = RenderOptions.GetBitmapInterpolationMode(this);
-
-                context.DrawImage(source, sourceRect, destRect, interpolationMode);
+                using (context.PushRenderOptions(RenderOptions with { BitmapBlendingMode = BlendMode }))
+                {
+                    context.DrawImage(source, sourceRect, destRect);
+                }
             }
         }
 
@@ -123,6 +150,67 @@ namespace Avalonia.Controls
             {
                 return new Size();
             }
+        }
+
+        protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+        {
+            base.OnPropertyChanged(change);
+
+            if (change.Property == SourceProperty)
+            {
+                _currentDrawingBounds = default;
+                if (change.OldValue is DrawingImage oldDrawingImage && _subscribedToDrawingImageSource)
+                {
+                    _subscribedToDrawingImageSource = false;
+                    oldDrawingImage.Invalidated -= OnSourceInvalidated;
+                }
+
+                if (change.NewValue is DrawingImage newDrawingImage && IsAttachedToVisualTree)
+                {
+                    _subscribedToDrawingImageSource = true;
+                    newDrawingImage.Invalidated += OnSourceInvalidated;
+                }
+            }
+        }
+
+        protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+        {
+            base.OnAttachedToVisualTree(e);
+
+            if (!_subscribedToDrawingImageSource && Source is DrawingImage drawingImage)
+            {
+                _subscribedToDrawingImageSource = true;
+                drawingImage.Invalidated += OnSourceInvalidated;
+            }
+        }
+
+        protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+        {
+            base.OnDetachedFromVisualTree(e);
+
+            if (_subscribedToDrawingImageSource && Source is DrawingImage drawingImage)
+            {
+                _subscribedToDrawingImageSource = false;
+                drawingImage.Invalidated -= OnSourceInvalidated;
+            }
+        }
+
+        private void OnSourceInvalidated(object? sender, EventArgs e)
+        {
+            if (IsAttachedToVisualTree && Source is DrawingImage drawingImage && drawingImage.Drawing is { } drawing)
+            {
+                var bounds = drawing.GetBounds();
+                if (bounds != _currentDrawingBounds)
+                {
+                    InvalidateMeasure();
+                }
+                _currentDrawingBounds = bounds;
+            }
+        }
+
+        protected override AutomationPeer OnCreateAutomationPeer()
+        {
+            return new ImageAutomationPeer(this);
         }
     }
 }
